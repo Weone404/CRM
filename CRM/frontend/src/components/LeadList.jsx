@@ -5,7 +5,9 @@ import { displayPhone } from '../utils/formatters';
 import { CLOSURE, charterRef, closureLabel, isPositiveClosure, tripSummary } from '../utils/charter';
 
 function bucketOf(l) {
+  if (l.invalid_reason || l.status === 'Invalid') return 'invalid';
   if (l.status === 'closed') return 'closed';
+  if (l.parked) return 'unreachable';
   if (!l.first_contacted_at) return 'pending';
   if (l.status === 'Interested') { if (l.interest_track === 'PPL') return 'ppl'; if (l.interest_track === 'Flying') return 'flying'; return 'interested'; }
   if (l.status === 'Not interested') return 'not-interested';
@@ -60,6 +62,8 @@ export default function LeadList({ leads, onSelectLead, segment = 'aviation' }) 
 
   const badgeClass = (lead) => {
     const base = 'glass-badge ';
+    if (lead.invalid_reason || lead.status === 'Invalid') return base + 'bg-red-100 text-red-800';
+    if (lead.parked && lead.status !== 'closed') return base + 'bg-stone-200 text-stone-700';
     if (lead.status === 'closed') return base + (isPositiveClosure(lead.closure_outcome) ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800');
     if (lead.status === 'Interested') return base + 'bg-green-100 text-green-800';
     if (lead.status === 'Not interested') return base + 'bg-gray-100 text-gray-800';
@@ -83,7 +87,9 @@ export default function LeadList({ leads, onSelectLead, segment = 'aviation' }) 
         {tab('callback', `Callback (${count('callback')})`, 'bg-purple-600 text-white')}
         {tab('not-reachable', `Not Reachable (${count('not-reachable')})`, 'bg-yellow-600 text-white')}
         {tab('not-interested', `Not Interested (${count('not-interested')})`, 'bg-gray-600 text-white')}
+        {tab('unreachable', `Unreachable (${count('unreachable')})`, 'bg-stone-500 text-white')}
         {tab('closed', `Closed (${count('closed')})`, 'bg-slate-800 text-white')}
+        {(count('invalid') > 0 || filter === 'invalid') && tab('invalid', `Invalid (${count('invalid')})`, 'bg-red-700 text-white')}
       </div>
 
       {filter === 'closed' && (
@@ -116,7 +122,9 @@ export default function LeadList({ leads, onSelectLead, segment = 'aviation' }) 
                 )}
               </div>
               <div className="text-right shrink-0">
-                <span className={badgeClass(lead)}>{lead.status === 'closed' ? closureLabel(lead.closure_outcome) : lead.status}</span>
+                <span className={badgeClass(lead)}>{lead.status === 'closed' ? closureLabel(lead.closure_outcome)
+                  : lead.invalid_reason ? `Invalid · ${lead.invalid_reason === 'wrong_number' ? 'wrong number' : lead.invalid_reason === 'not_enquired' ? 'never enquired' : lead.invalid_reason}`
+                  : lead.parked ? 'Unreachable' : lead.status}</span>
                 {isCharter && <div className="mt-1 text-xs font-mono text-glass-muted">{charterRef(lead.id)}</div>}
               </div>
             </div>

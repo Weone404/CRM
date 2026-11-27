@@ -1,7 +1,7 @@
 // CRM > ADS > Ads Leads: enquiries that came from an ad (kept apart from organic Leads).
 // Reads/writes only through api_ads_* functions (migrations 089, 090): every stage move, assignment and call is
 // recorded with who and when, and history can't be edited. Pilot Training and Charter are separate lists.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rpc, run, Btn } from './adsKit';
 import { showToast } from '../utils/toast';
 import { promptDialog } from './ui/dialogs';
@@ -9,7 +9,9 @@ import Icon from './icons';
 import QuickActions, { CloseButton } from './ui/QuickActions';
 import { displayPhone, formatPhone } from '../utils/formatters';
 import { useRoute, setParams } from '../utils/route';
-import { LeadPlannerPanel, historyOf } from './leads/LeadPlanner';
+import { historyOf, useWorkspace } from './leads/LeadPlanner';
+import LeadWork, { LeadWorkBar } from './leads/LeadWork';
+import { confirmDialog } from './ui/dialogs';
 
 const PIPES = [['pilot_training', 'Pilot Training'], ['charter', 'Charter']];
 const STAGE_TONE = {
@@ -185,12 +187,19 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
   const [err, setErr] = useState('');
   const [qualify, setQualify] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [ws, setWs] = useState(null);                     // student details, next call, demos, notes (migration 147)
+  const { ws, reload: reloadWs } = useWorkspace('ads', id);   // student details, next call, demos, notes (migration 147)
+  const work = useRef(null);
+  const [status, setStatus] = useState(null);
+  const [more, setMore] = useState(false);
   const load = useCallback(async () => {
     try { setL(await rpc('api_ads_lead', { p_lead: id })); setErr(''); } catch (e) { setErr(e.message); }
   }, [id]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { const k = (e) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
+  const requestClose = useCallback(async () => {
+    if (status?.dirty && !(await confirmDialog('Discard your changes?', { message: 'What you picked or typed in this window will be lost.', confirmText: 'Discard', cancelText: 'Keep editing', danger: true }))) return;
+    onClose();
+  }, [status?.dirty, onClose]);
+  useEffect(() => { const k = (e) => { if (e.key === 'Escape') requestClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [requestClose]);
 
   const act = async (p, msg) => { setBusy(true); const r = await run(p, msg); setBusy(false); if (r !== undefined) { await load(); onChanged(); } return r; };
   const label = Object.fromEntries(stages.map((d) => [d.stage, d.label]));
@@ -240,10 +249,12 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
   }, [l, stages, staff, ws]);
 
   const ft = l?.first_touch || {};
+  const source = ft.meta_source || ft.fbclid || ft.fbc ? 'meta' : ft.gclid || ft.gbraid || ft.wbraid ? 'google' : 'other';
+  const canWork = canEdit && l && !l.quarantined;
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4" style={{ background: 'rgba(0,0,0,0.35)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4" style={{ background: 'rgba(0,0,0,0.35)' }} onClick={requestClose}>
       <div role="dialog" aria-label="Ads lead" onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 space-y-3"
+        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 pb-0 space-y-3"
         style={{ background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', boxShadow: '0 20px 60px rgba(0,0,0,0.25)' }}>
         {err && <div className="text-sm" style={{ color: '#C4261D' }}>{err}</div>}
         {!l && !err && <div className="text-center text-glass-muted py-10 text-sm">Loading…</div>}
@@ -259,11 +270,14 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
                 {l.organic_lead_id && <Chip>Also in Leads</Chip>}
               </div>
             </div>
-            <CloseButton onClick={onClose} />
+            <CloseButton onClick={requestClose} />
           </div>
 
           <QuickActions phone={displayPhone(l.phone_e164)} email={l.email} name={l.name}
             waText={`Hello ${l.name}, this is We One Aviation regarding your enquiry.`} />
+
+          <LeadWork ref={work} kind="ads" id={id} isCharter={pipe === 'charter'} source={source} canEdit={canWork}
+            ws={ws} reloadWs={reloadWs} onStatus={setStatus} onSaved={async () => { await load(); onChanged(); }} />
 
           <div className="glass-card p-3 text-xs space-y-0.5">
             <div className="font-semibold text-glass-primary text-sm mb-1">Came from</div>
@@ -276,13 +290,10 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
             <div className="text-glass-muted">Consent: reply {l.consent?.enquiry_response} · marketing {l.consent?.marketing} · share with Google/Meta {l.consent?.ad_data_sharing}</div>
           </div>
 
-          {canEdit && !l.quarantined && <>
-            {cur && !cur.terminal && <div>
-              <div className="text-xs font-medium text-glass-secondary mb-1">Log a call</div>
-              <div className="flex flex-wrap gap-1.5">
-                {CONTACT.map(([k, t]) => <Btn key={k} ghost disabled={busy} onClick={() => act(rpc('api_ads_lead_log_contact', { p_lead: id, p_channel: 'phone', p_outcome: k, p_note: null }), 'Call logged.')}>{t}</Btn>)}
-              </div>
-            </div>}
+          {canEdit && <button type="button" className="w-full flex items-center gap-2 text-left text-sm font-semibold text-glass-primary py-1" aria-expanded={more} onClick={() => setMore(!more)}>
+            <Icon name={more ? 'chevronDown' : 'chevronRight'} size={16} />More actions<span className="text-xs font-normal text-glass-muted">stage, qualify, assign, quarantine</span>
+          </button>}
+          {canEdit && more && !l.quarantined && <>
             <div>
               <div className="text-xs font-medium text-glass-secondary mb-1">Move to</div>
               <div className="flex flex-wrap gap-1.5">
@@ -307,7 +318,7 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
               </div>)}
           </>}
 
-          {canEdit && <div className="flex flex-wrap items-center gap-2">
+          {canEdit && more && <div className="flex flex-wrap items-center gap-2">
             <label className="text-sm flex items-center gap-2"><span className="text-xs font-medium text-glass-secondary">Assigned to</span>
               <select aria-label="Assigned to" className="glass-input px-2 py-1.5 text-sm" value={l.owner_employee_id || ''} disabled={busy}
                 onChange={(e) => act(rpc('api_ads_lead_assign', { p_lead: id, p_employee: e.target.value || null, p_reason: null }), 'Assigned.')}>
@@ -318,7 +329,6 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
           </div>}
           {l.quarantined && <div className="text-xs" style={{ color: '#8A5A00' }}>Reasons: {(l.quarantine_reasons || []).join(', ')}</div>}
 
-          {pipe !== 'charter' && <LeadPlannerPanel kind="ads" id={id} canEdit={canEdit && !l.quarantined} onLoaded={setWs} />}
 
           <div>
             <div className="text-sm font-semibold text-glass-primary mb-1">History</div>
@@ -331,6 +341,8 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
               {!timeline.length && <li className="text-xs text-glass-muted">No activity yet.</li>}
             </ol>
           </div>
+          {canWork && <div className="sticky bottom-0 -mx-4 z-10"><LeadWorkBar status={status} onSave={(goNext) => work.current?.save(goNext)} /></div>}
+          {!canWork && <div className="h-4" />}
         </>}
       </div>
     </div>
