@@ -182,6 +182,23 @@ export default function AdsLeads({ access, platform, inLeads }) {
   );
 }
 
+// A Meta / Google lead window on its own (the one Leads list opens it): loads the pipeline's stages, the team and
+// the person's role, then shows the same LeadPanel as the board.
+export function AdsLeadWindow({ id, pipeline = 'pilot_training', access, onClose, onChanged }) {
+  const [meta, setMeta] = useState(null);
+  const [staff, setStaff] = useState([]);
+  useEffect(() => {
+    let live = true;
+    rpc('api_ads_lead_board', { p_pipeline: pipeline, p_limit: 1 }).then((b) => { if (live) setMeta(b || {}); }, () => { if (live) setMeta({}); });
+    rpc('api_ads_staff').then((s) => { if (live) setStaff(s || []); }, () => {});
+    return () => { live = false; };
+  }, [pipeline]);
+  if (!meta) return null;
+  const role = meta.role || (access?.is_admin ? 'admin' : null);
+  return <LeadPanel id={id} pipe={pipeline} stages={meta.stages || []} staff={staff} canEdit={Boolean(role) && role !== 'viewer'}
+    isAdmin={role === 'admin' || access?.is_admin} onClose={onClose} onChanged={onChanged || (() => {})} />;
+}
+
 function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChanged }) {
   const [l, setL] = useState(null);
   const [err, setErr] = useState('');

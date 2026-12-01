@@ -1,3 +1,4 @@
+import Icon from './icons';
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { formatDate } from '../utils/formatters';
@@ -104,7 +105,7 @@ export default function TaskBoard() {
                           <h4 className="font-medium text-glass-primary text-sm flex-1">{task.title}</h4>
                           <div className="flex items-center gap-1">
                             <AppleSelect value={task.status} onChange={(e) => handleStatusChange(task.id, e.target.value)} className={`text-xs px-2 py-1 rounded-full border font-medium ${STATUS_COLORS[task.status] || 'glass-subtle text-glass-primary'}`}>{<option value="pending">Pending</option>}<option value="done">Completed</option><option value="aborted">Aborted</option></AppleSelect>
-                            {canDeleteTask(task) && confirmDeleteId !== task.id && <button onClick={() => setConfirmDeleteId(task.id)} title="Delete task" className="p-1 text-glass-muted hover:text-red-600 transition">🗑️</button>}
+                            {canDeleteTask(task) && confirmDeleteId !== task.id && <button type="button" onClick={() => setConfirmDeleteId(task.id)} title="Delete task" aria-label={`Delete task ${task.title}`} className="w-11 h-11 grid place-items-center rounded-xl text-glass-muted hover:text-red-600 hover:bg-red-50 transition"><Icon name="trash" size={18} /></button>}
                           </div>
                         </div>
                         {confirmDeleteId === task.id && (

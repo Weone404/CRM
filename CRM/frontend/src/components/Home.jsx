@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from './icons';
 import { navigate } from '../utils/route';
+import TodayAgenda from './leads/TodayAgenda';
+import { useLeadsHub, statusLine } from './leads/hub';
 
 const DAY = 86400000;
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN'));
@@ -45,8 +47,8 @@ function Stat({ title, value, note, tone, onClick }) {
   const color = tone === 'good' ? '#1E7B34' : tone === 'bad' ? '#A42219' : 'var(--label-2)';
   const Tag = onClick ? 'button' : 'div';
   return (
-    <Tag type={onClick ? 'button' : undefined} onClick={onClick}
-      className={`glass-card p-4 sm:p-5 flex flex-col gap-1 text-left ${onClick ? 'tile-link' : ''}`}>
+    <Tag type={onClick ? 'button' : undefined} onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minHeight: 44 }}
+      className={`glass-card p-4 sm:p-5 gap-1 text-left ${onClick ? 'tile-link' : ''}`}>
       <span className="text-[13px] text-glass-secondary">{title}</span>
       <span className="text-[28px] font-semibold leading-tight text-glass-primary">{value}</span>
       {note && <span className="text-[13px]" style={{ color }}>{note}</span>}
@@ -69,6 +71,24 @@ function Fold({ title, hint, children }) {
 
 export default function Home({ employee, leads, followups, leadsReady, canAccessLeads, canAccessAds, canOpenKeys, onOpenTab }) {
   const n = useMemo(() => homeNumbers(leads, followups), [leads, followups]);
+  const showLeads = canAccessLeads || canAccessAds;
+  const { data: hub } = useLeadsHub('home', showLeads);
+  const h = useMemo(() => {
+    const rows = (hub?.rows || []).map((r) => ({ r, s: statusLine(r, hub.max) }));
+    const wk = Date.now() - 7 * DAY; const pwk = Date.now() - 14 * DAY;
+    const at = (r) => Date.parse(r.created_at) || 0;
+    return {
+      ready: Boolean(hub),
+      nowRows: rows.filter(({ r, s }) => !r.quarantined && (s.overdue || r.state === 'new' || (r.state === 'not_reachable' && (!s.nextIso || Date.parse(s.nextIso) <= Date.now())))),
+      interested: rows.filter(({ r }) => r.bucket === 'interested').length,
+      week: rows.filter(({ r }) => at(r) >= wk).length,
+      prevWeek: rows.filter(({ r }) => at(r) >= pwk && at(r) < wk).length,
+    };
+  }, [hub]);
+  const nowSplit = useMemo(() => {
+    const a = (h.nowRows || []).filter(({ r }) => r.segment !== 'charter').length;
+    return { all: (h.nowRows || []).length, aviation: a, charter: (h.nowRows || []).length - a };
+  }, [hub]);
   const site = useSiteSignals(canAccessAds);
   const go = onOpenTab || ((tab, section, params) => navigate(tab, section, params));
   const totals = site?.totals || null;
@@ -80,8 +100,6 @@ export default function Home({ employee, leads, followups, leadsReady, canAccess
   const first = String(employee?.name || '').split(' ')[0];
 
   const attention = [
-    canAccessLeads && n.notContacted > 0 && { tone: 'bad', text: `${n.notContacted} lead${n.notContacted === 1 ? '' : 's'} not contacted yet`, action: 'Open', to: ['leads', '', { filter: 'pending' }] },
-    canAccessLeads && n.followupsDue > 0 && { tone: 'warn', text: `${n.followupsDue} follow-up${n.followupsDue === 1 ? ' is' : 's are'} due`, action: 'Open', to: ['leads'] },
     gaEmpty && { tone: 'warn', text: 'GA4 is connected but sends no visitor data', action: 'Fix', to: canOpenKeys ? ['connections'] : ['metaads', 'funnel'] },
     noPixel && { tone: 'warn', text: 'The Meta ad account has no Pixel yet', action: 'Set up', to: canOpenKeys ? ['connections'] : ['metaads', 'funnel'] },
   ].filter(Boolean);
@@ -96,26 +114,29 @@ export default function Home({ employee, leads, followups, leadsReady, canAccess
         </div>
       </div>
 
-      <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-        {canAccessLeads && (
-          <Stat title="Leads this week" value={leadsReady ? fmt(n.week) : '…'}
-            note={leadsReady ? (n.week === n.prevWeek ? `Same as last week (${n.prevWeek})` : `${n.week > n.prevWeek ? '↑' : '↓'} ${Math.abs(n.week - n.prevWeek)} vs last week (${n.prevWeek})`) : null}
-            tone={n.week >= n.prevWeek ? 'good' : 'bad'} onClick={() => go('leads')} />
+      {showLeads && <TodayAgenda />}
+
+      <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+        {showLeads && (
+          <Stat title="To call now" value={h.ready ? fmt(nowSplit.all) : '…'}
+            note={!nowSplit.all ? 'All caught up' : nowSplit.charter ? `${nowSplit.aviation} Pilot Training · ${nowSplit.charter} Charter` : 'New, retries and overdue'}
+            tone={nowSplit.all ? 'bad' : 'good'} onClick={() => go('leads', '', { status: 'now' })} />
         )}
-        {canAccessLeads && (
-          <Stat title="Not contacted yet" value={leadsReady ? fmt(n.notContacted) : '…'} note={n.notContacted ? 'Call these first' : 'All caught up'}
-            tone={n.notContacted ? 'bad' : 'good'} onClick={() => go('leads', '', { filter: 'pending' })} />
+        {showLeads && (
+          <Stat title="Interested" value={h.ready ? fmt(h.interested) : '…'} note="Book demos, follow up"
+            onClick={() => go('leads', '', { status: 'interested' })} />
         )}
-        {canAccessLeads && (
-          <Stat title="Follow-ups due" value={leadsReady ? fmt(n.followupsDue) : '…'} note={n.followupsDue ? 'Waiting for a call back' : 'Nothing due'}
-            tone={n.followupsDue ? 'bad' : 'good'} onClick={() => go('leads')} />
+        {showLeads && (
+          <Stat title="New leads · 7 days" value={h.ready ? fmt(h.week) : '…'}
+            note={h.ready ? (h.week === h.prevWeek ? `Same as last week (${h.prevWeek})` : `${h.week > h.prevWeek ? '↑' : '↓'} ${Math.abs(h.week - h.prevWeek)} vs last week (${h.prevWeek})`) : null}
+            tone={h.week >= h.prevWeek ? 'good' : 'bad'} onClick={() => go('leads')} />
         )}
         {canAccessAds && (
           <Stat title="Google clicks · 28 days" value={totals ? fmt(totals.clicks) : '…'}
             note={clickChange == null ? (totals ? 'From Search Console' : null) : `${clickChange >= 0 ? '↑' : '↓'} ${Math.abs(clickChange)}% vs previous 28 days`}
-            tone={clickChange != null && clickChange < 0 ? 'bad' : 'good'} />
+            tone={clickChange != null && clickChange < 0 ? 'bad' : 'good'} onClick={() => go('website')} />
         )}
-        {!canAccessLeads && !canAccessAds && (
+        {!showLeads && !canAccessAds && (
           <Stat title="Your tasks" value={<Icon name="tasks" size={26} />} note="Open your task board" onClick={() => go('tasks')} />
         )}
       </div>

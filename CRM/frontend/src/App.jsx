@@ -14,7 +14,8 @@ import { USE_SUPABASE } from './backend/mode';
 import { modalProps } from './components/ui/overlay';
 import { showToast } from './utils/toast';
 import { useRoute, navigate, setParams } from './utils/route';
-import TodayCard from './components/leads/TodayCard';
+import LeadsHub from './components/leads/LeadsHub';
+import Reminders from './components/leads/Reminders';
 import JustDialCard from './components/leads/JustDialCard';
 import LeadSettingsCard from './components/leads/LeadSettingsCard';
 import LinkTile from './components/ui/LinkTile';
@@ -108,7 +109,7 @@ export default function App() {
   // browser so a charter desk stays on Charter; falls back safely if storage
   // is unavailable.
   const [segment, setSegmentState] = useState(() => {
-    try { const v = localStorage.getItem('lead_segment'); return v === 'charter' || v === 'meta' ? v : 'aviation'; } catch { return 'aviation'; }
+    try { const v = localStorage.getItem('lead_segment'); return v === 'charter' ? v : USE_SUPABASE ? 'aviation' : v === 'meta' ? v : 'aviation'; } catch { return 'aviation'; }
   });
   const setSegment = (value) => { setSegmentState(value); try { localStorage.setItem('lead_segment', value); } catch { /* ignore */ } };
   // #/leads?lead=<id> (e.g. "Open lead" in a WhatsApp chat) opens that lead once the list has it.
@@ -479,7 +480,13 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'leads' && canAccessLeads && !leadsError && (() => {
+        {activeTab === 'leads' && canAccessLeads && !leadsError && USE_SUPABASE && (
+          <LeadsHub leads={leads} segment={segment} setSegment={setSegment} onOpenLead={openLead} onAddQuery={() => setShowAddQuery(true)}
+            onSync={syncNow} refreshKey={`${leads.length}-${selectedLead ? 'open' : 'closed'}`} adsAccess={adsAccess}
+            footer={<div className="space-y-4 pt-2"><JustDialCard segment={segment === 'charter' ? 'charter' : 'aviation'} leads={leads} refreshKey={leads.length}
+              onOpenLead={(l) => openLead(l)} /><LeadSettingsCard /></div>} />
+        )}
+        {activeTab === 'leads' && canAccessLeads && !leadsError && !USE_SUPABASE && (() => {
           const segTabs = canAccessAds ? [...SEGMENTS, { id: 'meta', label: 'Meta Leads', icon: '📣' }] : SEGMENTS;
           const seg = segment === 'meta' && !canAccessAds ? 'aviation' : segment;
           const SHORT = { aviation: 'Aviation', charter: 'Charter', meta: 'Meta' };
@@ -518,10 +525,6 @@ export default function App() {
                 <div className="text-xs sm:text-sm text-glass-secondary truncate">Today<span className="hidden sm:inline">'s calls & demos</span></div><div className="text-xl sm:text-2xl font-bold text-blue-600">{todayCount}</div>
               </button>
             </div>
-            <TodayCard leads={leads} segment={seg} refreshKey={leads} onCount={setTodayCount}
-              onOpenLead={(l) => openLead(l, segmentLeads)} onOpenAds={(id) => { setSegment('meta'); setParams({ adlead: id }); }} />
-            {USE_SUPABASE && <JustDialCard segment={seg} leads={leads} refreshKey={leads.length} onOpenLead={(l) => openLead(l, segmentLeads)} />}
-            {USE_SUPABASE && <LeadSettingsCard />}
             <div className="glass-card p-4">
               <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
                 <h2 className="text-lg font-semibold text-glass-primary">{seg === 'charter' ? 'Book My Charter Leads' : 'We One Aviation Leads'}</h2>
@@ -575,6 +578,7 @@ export default function App() {
             nextLead={i >= 0 ? leadQueue[i + 1] || null : null} onOpenLead={(l) => setSelectedLead(l)} />;
         })()}
         {showOutbox && <Outbox onClose={() => setShowOutbox(false)} />}
+        {USE_SUPABASE && employee && (canAccessLeads || canAccessAds) && <Reminders />}
         {showAddQuery && <AddQuery segment={segment} requiredQualification={config.eligibility_required_qualification || '12th with Physics & Maths'} onClose={() => setShowAddQuery(false)} onCreated={() => { setShowAddQuery(false); syncNow(); }} onOpenExisting={(leadId) => { setShowAddQuery(false); const existing = leads.find(l => l.id === leadId); if (existing) setSelectedLead(existing); }} />}
       </Suspense>
 
