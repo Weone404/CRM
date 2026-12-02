@@ -194,3 +194,7 @@
 .rm-soft { background: transparent; color: #fff; border: 1px solid #48484A; }
 .rm-x { background: transparent; border: 0; color: #C7C7CC; padding: 0 8px !important; }
 @media (prefers-reduced-motion: reduce) { .lh-skel { animation: none; } .lh-tile, .ta-row { transition: none; } }
+
+.lh-sort { width: auto; max-width: none; }
+.lh-sort .lh-seg-btn { padding: 0 14px; font-size: 14px; }
+@media (min-width: 900px) { .lh-sort .lh-seg-btn { min-height: 36px; } }

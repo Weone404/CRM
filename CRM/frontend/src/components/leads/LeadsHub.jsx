@@ -74,6 +74,8 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
   const seg = segment === 'charter' ? 'charter' : 'aviation';
   const status = route.params.status || LEGACY[route.params.filter] || 'active';
   const source = route.params.source || 'all';
+  // Newest enquiry first by default, so cards stay in one steady order; "Due first" puts overdue and due-today on top.
+  const sort = route.params.sort || (status === 'now' || status === 'today' ? 'due' : 'newest');
   const max = data?.max || 3;
 
   // #/leads?adlead=<id> (Home's Today, a WhatsApp chat) opens that Meta/Google lead.
@@ -94,7 +96,10 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
   }, [all, q]);
   const count = (s, src) => searched.filter(({ r, line }) => (src === 'all' || r.source === src) && inStatus(r, s, line)).length;
   const rows = useMemo(() => searched.filter(({ r, line }) => (source === 'all' || r.source === source) && inStatus(r, status, line))
-    .sort((a, b) => { const x = rank(a.r, a.line); const y = rank(b.r, b.line); return x[0] - y[0] || x[1] - y[1]; }), [searched, source, status]);
+    .sort(sort === 'due'
+      ? (a, b) => { const x = rank(a.r, a.line); const y = rank(b.r, b.line); return x[0] - y[0] || x[1] - y[1] || String(a.r.id).localeCompare(String(b.r.id)); }
+      : (a, b) => (Date.parse(b.r.created_at) || 0) - (Date.parse(a.r.created_at) || 0) || String(a.r.id).localeCompare(String(b.r.id))),
+  [searched, source, status, sort]);
 
   const tiles = [
     ['now', 'To call now', count('now', 'all'), 'red'],
@@ -158,6 +163,15 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
             {l}<span className="lh-chip-n">{count(k, source)}</span>
           </button>
         ))}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="text-[13px] text-glass-secondary" data-testid="lh-count">{data ? `${rows.length} lead${rows.length === 1 ? '' : 's'}` : ''}</span>
+        <div className="lh-seg lh-sort" role="group" aria-label="Sort">
+          {[['newest', 'Newest first'], ['due', 'Due first']].map(([k, l]) => (
+            <button key={k} type="button" className="lh-seg-btn" aria-pressed={sort === k} aria-selected={sort === k} onClick={() => pick({ sort: k })}>{l}</button>
+          ))}
+        </div>
       </div>
 
       {error && !data && (
