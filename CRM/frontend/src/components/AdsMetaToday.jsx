@@ -13,6 +13,7 @@ import { navigate } from '../utils/route';
 
 const C = { green: '#1E7B34', red: '#C4261D', amber: '#B25E00', blue: '#0088FF', soft: 'rgba(118,118,128,0.08)', line: 'rgba(118,118,128,0.16)' };
 const inr = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '–' : `₹${Math.round(Number(v)).toLocaleString('en-IN')}`);
+const compact = (v) => { const n = Number(v) || 0; return n >= 1e5 ? `${(n / 1e5).toFixed(1)}L` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)); };
 const num = (v) => Math.round(Number(v) || 0).toLocaleString('en-IN');
 const short = (n) => String(n || '').replace(/\s·\s*CRM S\d+$/, '').replace(/^Reel(?: \(IG post\))? \| (?:Persona: [^|]+\| )?/, '').trim();
 const hrs = (m) => (m >= 120 ? `${Math.round(m / 60)} h` : `${Math.round(m)} min`);
@@ -250,24 +251,45 @@ function Reels({ b, access, edge, reload }) {
   };
   return (
     <section className="glass-card p-4" aria-labelledby="reels-h" data-testid="today-reels">
-      <div className="flex items-center justify-between mb-1"><h3 id="reels-h" className="font-bold text-base">Reels in ads</h3><span className="text-xs text-glass-muted">28 days</span></div>
+      <div className="flex items-center justify-between mb-1"><h3 id="reels-h" className="font-bold text-base">Reels in ads</h3><span className="text-xs text-glass-muted">totals for 28 days</span></div>
       {reels.map((r) => {
         const on = r.status === 'ACTIVE';
         const judged = Number(r.called) >= 5;
         const q = Number(r.good) > 0 ? `${num(r.good)} Qualified · ${inr(r.cost_per_good_lead)} each` : judged ? `0 Qualified of ${num(r.called)} called` : `${num(r.called)} called · too early to judge`;
+        const leads = Number(r.crm_leads || r.meta_leads || 0);
+        const share = r.share_7d === null || r.share_7d === undefined ? null : Math.max(0, Math.min(100, Number(r.share_7d)));
+        const stat = (label, value, tone) => (
+          <div className="min-w-0 rounded-lg px-2 py-1.5" style={{ background: C.soft }}>
+            <div className="text-[10px] uppercase tracking-wide text-glass-muted">{label}</div>
+            <div className="text-sm font-bold truncate" style={tone ? { color: tone } : undefined}>{value}</div></div>);
         return (
-          <div key={r.ad_id} className="flex items-center gap-3 py-3 border-t" style={{ borderColor: C.line }} data-testid="reel-row">
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-semibold truncate">{r.post ? <a className="hover:underline" href={r.post} target="_blank" rel="noreferrer">{short(r.name)}</a> : short(r.name)}</div>
-              <div className="text-xs text-glass-muted mt-0.5">{inr(r.spend)} · {num(r.crm_leads || r.meta_leads)} leads{r.cost_per_lead ? ` · ${inr(r.cost_per_lead)} each` : ''}</div>
-              <div className="text-xs mt-0.5 font-semibold" style={{ color: !on ? undefined : Number(r.good) > 0 ? C.green : judged ? C.red : C.amber }}>
-                {!on ? (r.paused_by === 'agent' ? 'Paused by the Lead Analyst' : r.paused_by === 'you' ? 'Paused by you' : 'Paused') : q}</div>
+          <div key={r.ad_id} className="py-3 border-t" style={{ borderColor: C.line, opacity: on ? 1 : 0.6 }} data-testid="reel-row">
+            <div className="flex items-center gap-3">
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold truncate">{r.post ? <a className="hover:underline" href={r.post} target="_blank" rel="noreferrer">{short(r.name)}</a> : short(r.name)}</div>
+                <div className="text-xs mt-0.5 font-semibold" style={{ color: !on ? undefined : Number(r.good) > 0 ? C.green : judged ? C.red : C.amber }}>
+                  {!on ? (r.paused_by === 'agent' ? 'Paused by the Lead Analyst' : r.paused_by === 'you' ? 'Paused by you' : 'Paused') : q}</div>
+              </div>
+              {access.can_approve && (
+                <button type="button" role="switch" aria-checked={on} aria-label={`${on ? 'Pause' : 'Switch on'} ${short(r.name)}`} disabled={r.waiting} onClick={() => flip(r)}
+                  className="shrink-0 w-[52px] h-[32px] rounded-full p-[3px] flex transition-colors disabled:opacity-50"
+                  style={{ background: on ? '#34C759' : 'rgba(118,118,128,0.32)', justifyContent: on ? 'flex-end' : 'flex-start' }}>
+                  <span className="block w-[26px] h-[26px] rounded-full bg-white shadow" /></button>)}
             </div>
-            {access.can_approve && (
-              <button type="button" role="switch" aria-checked={on} aria-label={`${on ? 'Pause' : 'Switch on'} ${short(r.name)}`} disabled={r.waiting} onClick={() => flip(r)}
-                className="shrink-0 w-[52px] h-[32px] rounded-full p-[3px] flex transition-colors disabled:opacity-50"
-                style={{ background: on ? '#34C759' : 'rgba(118,118,128,0.32)', justifyContent: on ? 'flex-end' : 'flex-start' }}>
-                <span className="block w-[26px] h-[26px] rounded-full bg-white shadow" /></button>)}
+            <div className="grid grid-cols-3 lg:grid-cols-6 gap-1.5 mt-2" data-testid="reel-stats">
+              {stat('Spent', inr(r.spend))}
+              {stat('Today', inr(r.spend_today))}
+              {stat('Leads', num(leads))}
+              {stat('Views', compact(r.impressions))}
+              {stat('Per lead', leads ? inr(Number(r.spend) / leads) : '–')}
+              {stat('Qualified', `${num(r.good)} of ${num(r.called)}`, Number(r.good) > 0 ? C.green : undefined)}
+            </div>
+            {on && share !== null && (
+              <div className="mt-2 flex items-center gap-2" title="Share of all ad money spent in the last 7 days">
+                <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: C.line }}>
+                  <div className="h-full rounded-full" style={{ width: `${share}%`, background: share < 10 ? C.amber : C.blue }} /></div>
+                <span className="text-[11px] text-glass-muted whitespace-nowrap">{share}% of this week's money</span>
+              </div>)}
           </div>);
       })}
     </section>);
