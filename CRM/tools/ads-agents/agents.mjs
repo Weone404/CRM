@@ -32,10 +32,10 @@ const GBP_URL = process.env.GBP_AGENTS_URL || CFG.gbp_url || (/\/ads-agents\/?$/
 export const GBP_ROLES = ["gbp_reply_writer", "gbp_reply_reviewer"];
 const CLAUDE = process.env.CLAUDE_BIN || (existsSync(join(CONF, "claude-path")) ? readFileSync(join(CONF, "claude-path"), "utf8").trim() : "claude");
 const MODELS = { researcher: "sonnet", builder: "opus", reviewer: "opus", learner: "opus",
-  meta_researcher: "sonnet", meta_strategist: "opus", meta_reviewer: "opus", meta_content_analyst: "sonnet", meta_content_planner: "opus",
+  meta_researcher: "sonnet", meta_strategist: "opus", meta_reviewer: "opus", meta_content_analyst: "sonnet", meta_content_planner: "opus", meta_analyst: "opus",
   gbp_reply_writer: "sonnet", gbp_reply_reviewer: "opus", ...(CFG.models || {}) };
 const TIMEOUT = { researcher: 15 * 60e3, builder: 8 * 60e3, reviewer: 6 * 60e3, learner: 8 * 60e3,
-  meta_researcher: 15 * 60e3, meta_strategist: 12 * 60e3, meta_reviewer: 8 * 60e3, meta_content_analyst: 12 * 60e3, meta_content_planner: 10 * 60e3,
+  meta_researcher: 15 * 60e3, meta_strategist: 12 * 60e3, meta_reviewer: 8 * 60e3, meta_content_analyst: 12 * 60e3, meta_content_planner: 10 * 60e3, meta_analyst: 10 * 60e3,
   gbp_reply_writer: 4 * 60e3, gbp_reply_reviewer: 4 * 60e3 };
 export const WEB_ROLES = new Set(["researcher", "meta_researcher", "meta_content_analyst"]);
 const ONCE = process.env.ADS_AGENTS_ONCE === "1";
@@ -120,6 +120,7 @@ const SUMMARY = {
   meta_strategist: (o) => `Plan: ${String(o.plan?.title || "").slice(0, 120)}${o.answer ? ` - ${String(o.answer).slice(0, 200)}` : ""}`,
   meta_content_analyst: (o) => String(o.summary || "").split("\n")[0].slice(0, 300),
   meta_content_planner: (o) => `${(o.items || []).length} item(s)${o.answer ? `: ${String(o.answer).slice(0, 200)}` : ""}`,
+  meta_analyst: (o) => String(o.verdict || "").slice(0, 300),
 };
 SUMMARY.meta_reviewer = SUMMARY.reviewer;
 

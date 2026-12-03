@@ -155,6 +155,17 @@ test("content roles: the analyst may search the web (season dates), the planner 
   assert.ok(claudeArgs("meta_content_planner").includes("--disallowedTools"));
 });
 
+test("daily lead analyst (153): no tools, Opus, judges by good leads and never touches budgets", async () => {
+  const { PROMPTS } = await import("./prompts.mjs");
+  const { claudeArgs, WEB_ROLES } = await import("./agents.mjs");
+  const p = PROMPTS.meta_analyst;
+  assert.ok(p.includes("DAILY LEAD ANALYST") && p.includes("cost per good lead") && p.includes("Never touch budgets"));
+  assert.ok(p.includes('"auto_action"') && p.includes('"lessons_retire"') && p.includes('"system"'));
+  assert.ok(!WEB_ROLES.has("meta_analyst"));
+  const args = claudeArgs("meta_analyst");
+  assert.ok(args.includes("--disallowedTools") && args[args.indexOf("--model") + 1] === "opus");
+});
+
 // ---------------------------------------------------------------- Google My Business review replies (second lane, migration 140)
 // Two stand-in doors: the ADS one and the review-reply one. Each hands out its steps one by one and records what it is sent.
 async function twoDoors(adsSteps, gbpSteps, { gbpStatus = 200, mode = "ramble" } = {}) {
