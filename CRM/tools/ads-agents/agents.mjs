@@ -192,11 +192,13 @@ export async function selfUpdate() {
       fresh[f] = await res.text();
     }
     if (files.every((f) => existsSync(join(HERE, f)) && readFileSync(join(HERE, f), "utf8") === fresh[f])) return false;
+    // the copy keeps the .mjs ending: Node 22 refuses to check a file ending in .new ("Unknown file extension"), which
+    // silently stopped every update since 23 Nov 2026
     for (const f of files) {
-      writeFileSync(join(HERE, `${f}.new`), fresh[f]);
-      if (spawnSync(process.execPath, ["--check", join(HERE, `${f}.new`)]).status !== 0) return false;
+      writeFileSync(join(HERE, `${f}.new.mjs`), fresh[f]);
+      if (spawnSync(process.execPath, ["--check", join(HERE, `${f}.new.mjs`)]).status !== 0) return false;
     }
-    for (const f of files) renameSync(join(HERE, `${f}.new`), join(HERE, f));
+    for (const f of files) renameSync(join(HERE, `${f}.new.mjs`), join(HERE, f));
     log("Updated the helper from the repo; restarting");
     return true;
   } catch { return false; }

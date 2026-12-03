@@ -19,14 +19,14 @@ SELECT pg_temp.ok((SELECT (b->>'daily')::numeric = 100 AND jsonb_array_length(b-
 SELECT pg_temp.as_('d'); SET ROLE authenticated;
 SELECT pg_temp.fails('SELECT public.api_ads_meta_budget_save(''week'', 300)', '%at least ₹100 a day%', 'BG05 ₹300 a week is ₹43 a day: refused under the ₹100 minimum');
 SELECT pg_temp.fails('SELECT public.api_ads_meta_budget_save(''custom'', 3000)', '%1 to 365 days%', 'BG06 a custom budget needs its number of days');
-CREATE TEMP TABLE bg_s AS SELECT public.api_ads_meta_budget_save('month', 6080) s;
+CREATE TEMP TABLE bg_s AS SELECT public.api_ads_meta_budget_save('month', 6000) s;
 SELECT pg_temp.fails('SELECT public.api_ads_meta_budget_save(''day'', 150)', '%already waiting%', 'BG07 one budget change at a time');
 RESET ROLE;
 SELECT pg_temp.ok((SELECT (s->>'daily')::int = 200 AND jsonb_array_length(s->'ids') = 1 FROM bg_s)
                   AND (SELECT kind = 'budget' AND (params->>'daily')::int = 200 AND object_id = '83011' AND status = 'pending' AND reason LIKE '%a month%'
                          FROM public.ads_meta_action WHERE id = (SELECT (s->'ids'->>0)::bigint FROM bg_s))
-                  AND crm_private.ads_cfg('meta_budget_period') = 'month' AND crm_private.ads_cfg('meta_budget_amount') = '6080',
-  'BG08 ₹6,080 a month becomes ₹200 a day on the ad set, waiting for approval, and the choice is remembered');
+                  AND crm_private.ads_cfg('meta_budget_period') = 'month' AND crm_private.ads_cfg('meta_budget_amount') = '6000',
+  'BG08 ₹6,000 a month becomes ₹200 a day on the ad set, waiting for approval, and the choice is remembered');
 DELETE FROM public.ads_meta_action WHERE status IN ('pending', 'approved', 'executing');
 -- the end date
 UPDATE public.ads_config SET value = ((now() AT TIME ZONE 'Asia/Kolkata')::date - 1)::text WHERE key = 'meta_budget_end';

@@ -14,13 +14,15 @@ import { navigate } from '../utils/route';
 const C = { green: '#1E7B34', red: '#C4261D', amber: '#B25E00', blue: '#0088FF', soft: 'rgba(118,118,128,0.08)', line: 'rgba(118,118,128,0.16)' };
 const inr = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '–' : `₹${Math.round(Number(v)).toLocaleString('en-IN')}`);
 const num = (v) => Math.round(Number(v) || 0).toLocaleString('en-IN');
+const short = (n) => String(n || '').replace(/\s·\s*CRM S\d+$/, '').replace(/^Reel(?: \(IG post\))? \| (?:Persona: [^|]+\| )?/, '').trim();
 const hrs = (m) => (m >= 120 ? `${Math.round(m / 60)} h` : `${Math.round(m)} min`);
 const PERIODS = [
   { id: 'day', label: 'Daily', per: 'a day', days: 1, presets: [100, 200, 300, 500], step: 10 },
   { id: 'week', label: 'Weekly', per: 'a week', days: 7, presets: [700, 1400, 2100, 3500], step: 50 },
-  { id: 'month', label: 'Monthly', per: 'a month', days: 30.4, presets: [3000, 6000, 9000, 15000], step: 100 },
+  { id: 'month', label: 'Monthly', per: 'a month', days: 30, presets: [3000, 6000, 9000, 15000], step: 100 },
   { id: 'custom', label: 'Custom', per: 'in all', days: null, presets: [1000, 2000, 3000, 5000], step: 100 },
 ];
+const MONTH = 30;    // a month on this screen (the database uses the same), so ₹3,000 a month is ₹100 a day
 const GST = 1.18;   // GST on Meta ad spend in India (the money card uses the same)
 
 async function askAndRun(edge, req, label) {
@@ -125,8 +127,8 @@ function Budget({ b, edge, reload, live }) {
         <div className="rounded-xl p-3 text-sm space-y-1.5" style={{ background: C.soft }} id="bud-note">
           <Row k="Meta gets" v={`${inr(daily)} a day`} />
           <Row k="A busy day can reach" v={inr(daily * 1.75)} />
-          <Row k="You pay a month, with 18% GST" v={inr(daily * 30.4 * GST)} />
-          <Row k="Likely leads a month" v={cpl ? `≈ ${num((daily * 30.4) / cpl)}` : 'after the first leads'} />
+          <Row k="You pay a month, with 18% GST" v={inr(daily * MONTH * GST)} />
+          <Row k="Likely leads a month" v={cpl ? `≈ ${num((daily * MONTH) / cpl)}` : 'after the first leads'} />
           <div className="text-[11px] text-glass-muted">{cpl ? `Leads use your last 14 days: ${inr(cpl)} a lead. ` : ''}Meta may spend up to 75% more on a good day, but a week never goes over 7 days' budget.</div>
           {tooLow && <div className="text-xs font-semibold" style={{ color: C.red }}>Meta needs at least {inr(b.min_daily)} a day for each running budget ({inr(min)} {period === 'custom' ? 'in all' : P.per}).</div>}
         </div>
@@ -150,7 +152,7 @@ function Budget({ b, edge, reload, live }) {
             </ol>
             {step === 1 && <div className="space-y-3">
               <div className="text-3xl font-extrabold">{inr(amount)} <span className="text-base font-semibold text-glass-muted">{period === 'custom' ? `for ${days} days` : P.per}</span></div>
-              <div className="text-sm text-glass-secondary">Meta gets {inr(daily)} a day. With 18% GST that is about {inr(daily * 30.4 * GST)} a month.</div>
+              <div className="text-sm text-glass-secondary">Meta gets {inr(daily)} a day. With 18% GST that is about {inr(daily * MONTH * GST)} a month.</div>
               <fieldset className="space-y-2"><legend className="text-sm font-semibold mb-1">Run until</legend>
                 <label className="flex items-center gap-2 min-h-[44px] px-3 rounded-xl border text-sm" style={chip(!end)}>
                   <input type="radio" name="bud-end" checked={!end} onChange={() => setEnd('')} /> I stop it</label>
@@ -242,7 +244,7 @@ function Reels({ b, access, edge, reload }) {
   if (!reels.length) return null;
   const flip = (r) => {
     const on = r.status === 'ACTIVE';
-    if (on && !window.confirm(`Pause "${r.name}" in Meta?`)) return;
+    if (on && !window.confirm(`Pause "${short(r.name)}" in Meta?`)) return;
     askAndRun(edge, () => rpc('api_ads_meta_action_request', { p_level: 'ad', p_object_id: r.ad_id, p_kind: on ? 'pause' : 'activate', p_params: {}, p_reason: on ? 'Paused on Meta Ads > Today' : 'Switched on on Meta Ads > Today' }),
       on ? 'Pausing in Meta' : 'Switching on in Meta').then(reload);
   };
@@ -256,13 +258,13 @@ function Reels({ b, access, edge, reload }) {
         return (
           <div key={r.ad_id} className="flex items-center gap-3 py-3 border-t" style={{ borderColor: C.line }} data-testid="reel-row">
             <div className="flex-1 min-w-0">
-              <div className="text-sm font-semibold truncate">{r.post ? <a className="hover:underline" href={r.post} target="_blank" rel="noreferrer">{r.name}</a> : r.name}</div>
+              <div className="text-sm font-semibold truncate">{r.post ? <a className="hover:underline" href={r.post} target="_blank" rel="noreferrer">{short(r.name)}</a> : short(r.name)}</div>
               <div className="text-xs text-glass-muted mt-0.5">{inr(r.spend)} · {num(r.crm_leads || r.meta_leads)} leads{r.cost_per_lead ? ` · ${inr(r.cost_per_lead)} each` : ''}</div>
               <div className="text-xs mt-0.5 font-semibold" style={{ color: !on ? undefined : Number(r.good) > 0 ? C.green : judged ? C.red : C.amber }}>
                 {!on ? (r.paused_by === 'agent' ? 'Paused by the Lead Analyst' : r.paused_by === 'you' ? 'Paused by you' : 'Paused') : q}</div>
             </div>
             {access.can_approve && (
-              <button type="button" role="switch" aria-checked={on} aria-label={`${on ? 'Pause' : 'Switch on'} ${r.name}`} disabled={r.waiting} onClick={() => flip(r)}
+              <button type="button" role="switch" aria-checked={on} aria-label={`${on ? 'Pause' : 'Switch on'} ${short(r.name)}`} disabled={r.waiting} onClick={() => flip(r)}
                 className="shrink-0 w-[52px] h-[32px] rounded-full p-[3px] flex transition-colors disabled:opacity-50"
                 style={{ background: on ? '#34C759' : 'rgba(118,118,128,0.32)', justifyContent: on ? 'flex-end' : 'flex-start' }}>
                 <span className="block w-[26px] h-[26px] rounded-full bg-white shadow" /></button>)}

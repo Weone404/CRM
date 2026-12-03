@@ -1,6 +1,6 @@
 -- 154 Meta Ads > Today: one budget for all ads, set as daily, weekly, monthly or for a custom number of days.
 --  * Meta keeps budgets only per campaign (campaign budget) or per ad set, as a daily amount, so the CRM turns what the owner
---    enters into a daily budget (week / 7, month / 30.4, custom / days) and asks for that change on every running object
+--    enters into a daily budget (week / 7, month / 30 so ₹3,000 a month is ₹100 a day, custom / days) and asks for that change on every running object
 --    that holds a budget, keeping their current shares. Changes go through 110's approval flow and its limits.
 --  * An optional end date: the CRM pauses the running campaigns that day (cron crm-ads-meta-budget-end, hourly).
 --  * api_ads_meta_budget(): the screen: the holders and their daily budgets, what the owner set, cost per lead over 14 days,
@@ -23,7 +23,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION crm_private.ads_meta_days_for(p_period text, p_days int) RETURNS numeric
 LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
-  SELECT CASE p_period WHEN 'day' THEN 1 WHEN 'week' THEN 7 WHEN 'month' THEN 30.4 WHEN 'custom' THEN greatest(coalesce(p_days, 0), 1) END::numeric $$;
+  SELECT CASE p_period WHEN 'day' THEN 1 WHEN 'week' THEN 7 WHEN 'month' THEN 30 WHEN 'custom' THEN greatest(coalesce(p_days, 0), 1) END::numeric $$;
 
 CREATE OR REPLACE FUNCTION public.api_ads_meta_budget() RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
