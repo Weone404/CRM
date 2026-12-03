@@ -43,8 +43,9 @@ function Stats({ live, b }) {
       <div className="text-[11px] truncate" style={{ color: tone || undefined }}>{sub}</div></div>);
   return (
     <section className="glass-card p-4 grid grid-cols-3 gap-2" data-testid="today-stats">
-      {cell('Spent today', inr(today), b?.daily ? `of ${inr(b.daily)}` : 'no ads running')}
-      {cell('Leads · 14 days', num(b?.leads_14d), b?.cpl_14d ? `${inr(b.cpl_14d)} each` : '–')}
+      {cell('Spent today', inr(today), (b?.daily || w.daily_budget) ? `of ${inr(b?.daily || w.daily_budget)}` : 'no ads running')}
+      {b ? cell('Leads · 14 days', num(b.leads_14d), b.cpl_14d ? `${inr(b.cpl_14d)} each` : '–')
+        : cell('Leads · campaign', num((live?.campaigns || []).reduce((n, c) => n + Number(c.meta_leads || 0), 0)), (live?.campaigns || [])[0]?.cpl ? `${inr(live.campaigns[0].cpl)} each` : '–')}
       {cell('Money left', inr(w.available), w.days_left !== null && w.days_left !== undefined ? `≈ ${w.days_left} day${w.days_left === 1 ? '' : 's'}` : '', w.low ? C.amber : undefined)}
     </section>);
 }
