@@ -240,7 +240,7 @@ function Review({ access }) {
 }
 
 // ---------------------------------------------------------------- reels
-function Reels({ b, access, edge, reload }) {
+function Reels({ b, access, edge, reload, account }) {
   const reels = b?.reels || [];
   if (!reels.length) return null;
   const flip = (r) => {
@@ -266,7 +266,11 @@ function Reels({ b, access, edge, reload }) {
           <div key={r.ad_id} className="py-3 border-t" style={{ borderColor: C.line, opacity: on ? 1 : 0.6 }} data-testid="reel-row">
             <div className="flex items-center gap-3">
               <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold truncate">{r.post ? <a className="hover:underline" href={r.post} target="_blank" rel="noreferrer">{short(r.name)}</a> : short(r.name)}</div>
+                <div className="text-sm font-semibold truncate">
+                  <a className="underline decoration-dotted underline-offset-2 hover:decoration-solid" target="_blank" rel="noreferrer"
+                    href={r.post || `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${account || ''}&selected_ad_ids=${r.ad_id}`}
+                    title={r.post ? 'Open the reel on Instagram' : 'Open the ad in Meta Ads Manager (an ad-only video, not on the profile)'}>{short(r.name)}</a>
+                  <span className="text-[11px] font-normal text-glass-muted"> · {r.post ? 'Instagram' : 'Ads Manager'}</span></div>
                 <div className="text-xs mt-0.5 font-semibold" style={{ color: !on ? undefined : Number(r.good) > 0 ? C.green : judged ? C.red : C.amber }}>
                   {!on ? (r.paused_by === 'agent' ? 'Paused by the Lead Analyst' : r.paused_by === 'you' ? 'Paused by you' : 'Paused') : q}</div>
               </div>
@@ -320,7 +324,7 @@ export default function AdsMetaToday({ access, edge }) {
       <MoneyWarning w={live?.wallet} />
       {b && <Budget key={`${b.set?.period}-${b.set?.amount}-${b.daily}`} b={b} live={live} edge={edge} reload={reload} />}
       <Review access={access} />
-      <Reels b={b} access={access} edge={edge} reload={reload} />
+      <Reels b={b} access={access} edge={edge} reload={reload} account={live?.wallet?.account} />
       <Waiting live={live} />
       {!b && live && <div className="text-xs text-glass-muted">The budget and reel numbers appear once the database update for this screen is in.</div>}
     </div>);
