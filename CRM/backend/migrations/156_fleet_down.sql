@@ -16,4 +16,5 @@ BEGIN
 END $$;
 DROP TABLE IF EXISTS public.fleet_area, public.fleet_geo, public.fleet_metar, public.fleet_offer, public.fleet_pick, public.fleet_sighting, public.fleet_sweep_log, public.fleet_note, public.fleet_flight, public.fleet_aircraft, public.fleet_operator,
   public.fleet_place, public.fleet_list_import, public.fleet_settings, public.fleet_access CASCADE;
+DROP FUNCTION IF EXISTS public.fleet_fold(text);
 DELETE FROM vault.secrets WHERE name = 'fleet_adsb_key';

@@ -280,12 +280,14 @@ SET ROLE authenticated; SELECT pg_temp.as_('b');
 SELECT pg_temp.ok((SELECT (x ->> 'f30')::int >= 1 FROM jsonb_array_elements(public.api_fleet_board() -> 'aircraft') x WHERE x ->> 'reg' = 'VT-CVV')
   AND (SELECT x ? 'ph' FROM jsonb_array_elements(public.api_fleet_board() -> 'operators') x LIMIT 1), 'F116 board carries flights in 30 days and operator phone (CSV)');
 RESET ROLE;
-INSERT INTO public.fleet_area VALUES (1, 'Kamla Nagar', 'Kamlanagar', 'Central Delhi', 'Delhi', 'PPLX', 0, 28.6807, 77.2040),
-  (2, 'Kamla Nagar', NULL, 'Agra', 'Uttar Pradesh', 'PPLX', 0, 27.2167, 78.0167), (3, 'Mumbai', 'Bombay', 'Mumbai', 'Maharashtra', 'PPLA', 12691836, 19.07, 72.88),
-  (4, 'Phata', NULL, 'Rudraprayag', 'Uttarakhand', 'PPL', 0, 30.57, 79.04);
+INSERT INTO public.fleet_area (id, name, alt, district, state, kind, pop, lat, lon) VALUES (1, 'Kamlānagar', NULL, 'Central Delhi', 'Delhi', 'PPLX', 0, 28.6807, 77.2040),
+  (2, 'Kamla Nagar', NULL, 'Ghāziābād', 'Uttar Pradesh', 'PPLX', 0, 28.67, 77.44), (3, 'Mumbai', 'Bombay', 'Mumbai', 'Maharashtra', 'PPLA', 12691836, 19.07, 72.88),
+  (4, 'Kedārnāth', 'Kedarnath', 'Rudraprayag', 'Uttarakhand', 'PPL', 0, 30.73, 79.07), (5, 'Old Kamla', NULL, NULL, 'Delhi', 'PPLQ', 0, 28.6, 77.2);
 SET ROLE authenticated; SELECT pg_temp.as_('b');
-SELECT pg_temp.ok((SELECT jsonb_array_length(r) = 2 AND r -> 0 ->> 'name' = 'Kamla Nagar' AND r -> 0 ? 'lat' FROM (SELECT public.api_fleet_area_search(' Kamla  nagar ') r) x),
-  'F117 area search: Kamla Nagar (both), spaces and case ignored');
+SELECT pg_temp.ok((SELECT jsonb_array_length(r) = 2 AND r @> '[{"name": "Kamlanagar", "area": "Central Delhi"}]' AND r @> '[{"area": "Ghaziabad"}]'
+  FROM (SELECT public.api_fleet_area_search(' Kamla  nagar ') r) x), 'F117 area search: "kamla nagar" finds Kamlānagar (accents, spaces, case ignored), shown without accents');
+SELECT pg_temp.ok((SELECT public.api_fleet_area_search('kedarnath') -> 0 ->> 'name') = 'Kedarnath' AND (SELECT jsonb_array_length(public.api_fleet_area_search('old kamla'))) = 0,
+  'F117b accented hill names found; abandoned places hidden');
 SELECT pg_temp.ok((SELECT public.api_fleet_area_search('bombay') -> 0 ->> 'name') = 'Mumbai' AND (SELECT public.api_fleet_area_search('nagar') -> 0 ->> 'name') = 'Kamla Nagar'
   AND (SELECT public.api_fleet_area_search('ka')) = '[]', 'F118 area search: old names, word starts, needs 3 letters');
 RESET ROLE;
