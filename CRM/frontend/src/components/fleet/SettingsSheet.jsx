@@ -4,10 +4,11 @@ import { rpc, run, useLoad, Spinner } from '../adsKit';
 import { confirmDialog } from '../ui/dialogs';
 import { showToast } from '../../utils/toast';
 import { Sheet, CloseX } from './parts';
+import DataChecks from './DataChecks';
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
 
-export default function SettingsSheet({ health, list, canManage, isAdmin, onClose, onChanged }) {
+export default function SettingsSheet({ health, list, canManage, isAdmin, onClose, onChanged, onOperator }) {
   const [s, loadS] = useLoad(() => (canManage ? rpc('api_fleet_settings') : Promise.resolve(null)), [canManage]);
   const [people, loadP] = useLoad(() => (isAdmin ? rpc('api_fleet_access_list') : Promise.resolve([])), [isAdmin]);
   const [f, setF] = useState(null);
@@ -51,8 +52,8 @@ export default function SettingsSheet({ health, list, canManage, isAdmin, onClos
         <h4>Live data</h4>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13.5px]">
           <dt className="text-[rgba(60,60,67,0.62)]">Status</dt>
-          <dd className="font-semibold" style={{ color: !health?.enabled ? '#8E8E93' : okAge != null && okAge < 120 ? '#248A3D' : '#B25000' }}>
-            {!health?.enabled ? 'Paused' : okAge == null ? 'Waiting for the first check' : okAge < 120 ? 'Working' : 'No good check for over 2 hours'}</dd>
+          <dd className="font-semibold" style={{ color: !health?.enabled ? '#8E8E93' : okAge != null && okAge < 26 * 60 ? '#248A3D' : '#B25000' }}>
+            {!health?.enabled ? 'Paused' : okAge == null ? 'Waiting for the first check' : okAge < 26 * 60 ? 'Working' : 'No good check since yesterday morning'}</dd>
           <dt className="text-[rgba(60,60,67,0.62)]">Last check</dt><dd>{fmt(health?.last_sweep_at)}{health?.seen != null ? ` · ${health.matched} of ${health.seen} Indian (VT-) aircraft were ours` : ''}</dd>
           <dt className="text-[rgba(60,60,67,0.62)]">Calls today</dt><dd>{health?.calls_today ?? 0} of {health?.daily_calls}</dd>
           {health?.last_error && <><dt className="text-[rgba(60,60,67,0.62)]">Last problem</dt><dd className="text-[#B25000]">{health.last_error} <span className="text-[rgba(60,60,67,0.5)]">({fmt(health.last_error_at)})</span></dd></>}
@@ -61,6 +62,7 @@ export default function SettingsSheet({ health, list, canManage, isAdmin, onClos
         </dl>
         <div className="text-[11.5px] mt-2 text-[rgba(60,60,67,0.5)]">One check = 10 areas of 250 nm (97% of India). Source: adsb.lol, free and open (ODbL).</div>
       </div>
+      <DataChecks canManage={canManage} onOperator={onOperator} />
 
       {canManage && form && (
         <div className="fl-card grid gap-3">

@@ -472,7 +472,7 @@ export default function App() {
       <ErrorBoundary name={tabs.find((t) => t.id === activeTab)?.label || { website: 'Website', gbp: 'Google My Business', ads: 'Google Ads' }[activeTab]} resetKey={activeTab}>
         {activeTab === 'home' && (
           <Home employee={employee} leads={leads} followups={followups} leadsReady={leadsReady}
-            canAccessLeads={canAccessLeads} canAccessAds={canAccessAds} canOpenKeys={USE_SUPABASE && department === 'Admin'} onOpenTab={(tab, sec, params) => navigate(tab, sec, params)} />
+            canAccessLeads={canAccessLeads} canAccessAds={canAccessAds} canOpenKeys={USE_SUPABASE && department === 'Admin'} canFleet={canAccessFleet} onOpenTab={(tab, sec, params) => navigate(tab, sec, params)} />
         )}
         {activeTab === 'leads' && canAccessLeads && staleSince > 0 && !leadsError && (
           <div className="crm-stale mb-4" role="status">

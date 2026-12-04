@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import Icon from './icons';
 import { navigate } from '../utils/route';
 import TodayAgenda from './leads/TodayAgenda';
+const FleetBrief = lazy(() => import('./fleet/FleetBrief'));
 import { useLeadsHub, statusLine } from './leads/hub';
 
 const DAY = 86400000;
@@ -69,7 +70,7 @@ function Fold({ title, hint, children }) {
   );
 }
 
-export default function Home({ employee, leads, followups, leadsReady, canAccessLeads, canAccessAds, canOpenKeys, onOpenTab }) {
+export default function Home({ employee, leads, followups, leadsReady, canAccessLeads, canAccessAds, canOpenKeys, onOpenTab, canFleet }) {
   const n = useMemo(() => homeNumbers(leads, followups), [leads, followups]);
   const showLeads = canAccessLeads || canAccessAds;
   const { data: hub } = useLeadsHub('home', showLeads);
@@ -115,6 +116,8 @@ export default function Home({ employee, leads, followups, leadsReady, canAccess
       </div>
 
       {showLeads && <TodayAgenda />}
+
+      {canFleet && <Suspense fallback={null}><FleetBrief go={go} /></Suspense>}
 
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
         {showLeads && (

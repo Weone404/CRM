@@ -5,12 +5,13 @@ import { confirmDialog } from '../ui/dialogs';
 import Icon from '../icons';
 import { Sheet, CloseX, PlacePicker, ContactRow } from './parts';
 import { classLabel, whereOf, ago, placeName, inr } from './kit';
+import { subOf } from './filters';
 
 const NOTE_KIND = { call: ['Called', '#0A63CE'], no_answer: ['No answer', '#8E8E93'], quote: ['Quote', '#B8860B'], won: ['Won', '#248A3D'], lost: ['Lost', '#D70015'], note: ['Note', '#5856D6'] };
 const DESK = [['available', 'Available'], ['busy', 'Busy'], ['maintenance', 'Maintenance']];
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
 
-export default function AircraftSheet({ row, op, now, canManage, leadId, onClose, onChanged }) {
+export default function AircraftSheet({ row, op, now, canManage, leadId, trip = {}, onClose, onChanged, onOperator, onOffer }) {
   const [d, load] = useLoad(() => rpc('api_fleet_aircraft', { p_id: row.id }), [row.id]);
   const w = whereOf(row, now);
   const o = d?.operator;
@@ -30,7 +31,8 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, onClose
   const addNote = async (k = kind) => {
     setSaving(true);
     const ok = await run(rpc('api_fleet_note_add', { p_operator: row.op, p_kind: k, p_body: body || null, p_aircraft: row.id,
-      p_amount: amount ? Number(String(amount).replace(/[^\d]/g, '')) : null, p_route: route || null, p_lead: leadId || null }), 'Saved to the operator’s history');
+      p_amount: amount ? Number(String(amount).replace(/[^\d]/g, '')) : null, p_route: route || null, p_lead: leadId || null,
+      p_from: trip.from || null, p_to: trip.to || null, p_size: subOf(row) || null }), k === 'won' && leadId ? 'Marked won for this lead' : 'Saved to the operator’s history');
     setSaving(false);
     if (ok) { setKind(null); setBody(''); setAmount(''); setRoute(''); reload(); }
   };
@@ -55,6 +57,7 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, onClose
           <div className="flex items-center gap-2 flex-wrap">
             <span className="fl-mono text-[24px] font-bold tracking-tight">{row.reg}</span>
             <span className="fl-pill" style={{ background: 'rgba(255,255,255,0.08)', color: '#EAF4FF' }}><i style={{ background: w.tone }} />{w.label}</span>
+            {row.inact ? <span className="fl-pill" style={{ background: 'rgba(255,255,255,0.08)', color: 'rgba(220,235,255,0.7)' }} title="Not seen by receivers for 60+ days and no desk update">Possibly inactive</span> : null}
           </div>
           <div className="text-[14px] text-[rgba(220,235,255,0.75)] mt-0.5 truncate">{row.model} · {classLabel(row.cls)}{row.seats ? ` · ${row.seats} seats` : row.sn ? ` · ${row.sn === 'cargo' ? 'Cargo' : 'Aerial work'}` : ''}</div>
           <div className="text-[13px] text-[rgba(220,235,255,0.92)] mt-2 font-semibold">{w.line}{w.when ? <span className="font-normal text-[rgba(220,235,255,0.6)]"> · {w.when}</span> : null}</div>
@@ -66,7 +69,7 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, onClose
       <div className="fl-card">
         <div className="flex items-start gap-3 mb-3">
           <div className="min-w-0 flex-1">
-            <div className="font-semibold text-[16px] leading-snug">{op?.name || o?.name}</div>
+            <button type="button" className="font-semibold text-[16px] leading-snug text-left hover:text-[#0A63CE]" onClick={() => onOperator?.(row.op)} title="Open the operator page">{op?.name || o?.name} <span className="text-[#0A63CE] text-[13px]">›</span></button>
             <div className="text-[12.5px] text-[rgba(60,60,67,0.62)] mt-0.5">{[o?.city || op?.city, o ? `${o.fleet} aircraft` : null, o?.aop ? `AOP ${o.aop}` : null].filter(Boolean).join(' · ')}</div>
             {o?.aop_until && <div className="text-[12px] mt-1 font-semibold" style={{ color: aopSoon ? '#D70015' : '#248A3D' }}>Permit valid till {new Date(o.aop_until).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>}
           </div>
@@ -114,6 +117,7 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, onClose
       {/* desk memory */}
       <div className="fl-card">
         <h4>Log this call</h4>
+        {leadId && <div className="text-[12px] font-semibold text-[#9A7A1E] mb-2">Linked to the open lead: “Won” marks this aircraft as the one booked.</div>}
         <div className="flex flex-wrap gap-2">
           {['call', 'no_answer', 'quote', 'won', 'lost', 'note'].map((k) => (
             <button key={k} type="button" className="fl-opt" aria-pressed={kind === k}
@@ -125,7 +129,8 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, onClose
             {kind === 'quote' && (
               <div className="grid grid-cols-2 gap-2">
                 <input className="fl-input" inputMode="numeric" placeholder="Amount ₹" value={amount} onChange={(e) => setAmount(e.target.value)} />
-                <input className="fl-input" placeholder="Route (DEL-BOM)" value={route} onChange={(e) => setRoute(e.target.value)} maxLength={120} />
+                {trip.from ? <div className="fl-input flex items-center text-[rgba(60,60,67,0.7)]">{trip.from}{trip.to ? ` → ${trip.to}` : ''}</div>
+                  : <input className="fl-input" placeholder="Route (DEL-BOM)" value={route} onChange={(e) => setRoute(e.target.value)} maxLength={120} />}
               </div>
             )}
             <textarea className="fl-input" rows={2} placeholder={kind === 'note' ? 'What should the desk remember?' : 'Details (optional)'} value={body} onChange={(e) => setBody(e.target.value)} maxLength={2000} />
@@ -184,6 +189,7 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, onClose
           <dt className="text-[rgba(60,60,67,0.62)]">DGCA list</dt><dd>{d?.dgca === false ? <span style={{ color: '#D70015' }}>Not on the latest list</span> : 'On the NSOP list'}</dd>
           {o?.address && <><dt className="text-[rgba(60,60,67,0.62)]">Office</dt><dd className="text-[12.5px]">{o.address}</dd></>}
         </dl>
+        {!row.sn && <button type="button" className="fl-btn soft w-full mt-3" onClick={() => onOffer?.(row)}>Make an empty-leg offer</button>}
         {canManage && (
           <div className="grid gap-2 mt-3">
             <PlacePicker value={null} onChange={(p) => p && setHome(p)} placeholder="Set the usual base by hand…" />

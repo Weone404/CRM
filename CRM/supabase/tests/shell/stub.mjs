@@ -225,7 +225,19 @@ http.createServer((req, res) => {
       } catch (e) { return send(res, 400, { code: 'PT400', message: String(e.stderr || e.message).split('\n').find((l) => l.includes('ERROR'))?.replace(/^.*ERROR:\s*/, '') || 'error' }); }
     });
   }
-  if (u.pathname === '/functions/v1/crm-fleet') return send(res, 200, { seen: 41, matched: 7, calls: 10, error: null, seconds: 6 });
+  if (u.pathname === '/functions/v1/crm-fleet') {
+    let body = ''; req.on('data', (c) => { body += c; });
+    return req.on('end', () => {
+      const j = JSON.parse(body || '{}');
+      if (j.job === 'metar') {
+        const ob = Math.floor(Date.now() / 1000) - 1500;
+        const demo = { VABB: { raw: 'METAR VABB 041000Z 29008KT 4000 HZ NSC 31/19 Q1012', obs: ob, temp: 31, wdir: 290, wspd: 8, visib: '2.5', cat: 'MVFR', wx: 'HZ' },
+          VIDP: { raw: 'METAR VIDP 041000Z 31006KT 2500 HZ NSC 24/09 Q1016', obs: ob, temp: 24, wdir: 310, wspd: 6, visib: '1.5', cat: 'IFR', wx: 'HZ' } };
+        return send(res, 200, { metar: Object.fromEntries((j.codes || []).map((c) => [c, demo[c] || null])) });
+      }
+      return send(res, 200, { seen: 41, matched: 7, calls: 10, error: null, seconds: 6 });
+    });
+  }
   if (u.pathname === '/rest/v1/rpc/slow') return setTimeout(() => send(res, 200, 1), 3000);
   if (u.pathname === '/rest/v1/rpc/api_ads_site_signals') {
     return send(res, 200, { configured: { gsc: true, ga4: true }, last: { ga_rows: 0, gsc_rows: 2400 }, pixel: { id: null, firing: false },

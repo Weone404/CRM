@@ -21,6 +21,25 @@ The charter desk's private view of India's non-scheduled fleet. Internal only: n
 - **Saved views**: Ready near Delhi, Char Dham helicopters, Heavy jets, Twin-engine helicopters, Empty legs, Flying now, plus your own (+ Save view).
 - Active filters show as removable chips; the map, list, counts and views always use the same filters; the last filters are remembered on that device.
 
+## Working a charter enquiry
+
+- **Find aircraft** (also from a charter lead or the Home brief) shows a **Trip check**: direct distance, typical flying time per type, sunrise/sunset at the destination (helicopters fly in daylight), METAR weather at both airports (aviationweather.gov, cached 30 min) and **Similar trips quoted**: the middle range of the desk's own logged quotes for the same type/size and a distance within ±35% over the last 18 months. Times use typical cruise speed + 15 min; a "May need a fuel stop" tag appears past 85% of typical range. All of it is a guide; the operator gives the real figures.
+- Tick up to 5 results, then **Ask operators** (WhatsApp with the trip pre-filled, or Call when the operator has no mobile; every tap, "No answer" and quote is logged to the operator and the lead) or **Customer shortlist** (Option 1/2/3 with type, size, seats, flying time and your price; no registration, no operator; Copy, WhatsApp or PDF).
+- The lead shows **Aircraft for this trip**: shortlisted, asked, quoted (with amount), won. "Booked this one" marks the winner. A later call never moves a pick backwards.
+- Tap the operator name on any aircraft for the **operator page**: permit, contacts, every aircraft, history, answer rate, win rate and middle quote.
+
+## Empty legs
+
+"Possible empty leg" alerts (aircraft parked 150+ km from its learned base) and the **Offers** button. An offer goes Draft (desk only) → Operator confirmed → Published → Sold / Cancelled, and ends after its last date. Publishing is refused before the operator confirms. `api_public_empty_legs()` (callable without login) returns published offers only, without registration or operator, for bookmycharter.in later.
+
+## Home brief and data checks
+
+- Home shows a **Fleet brief** to Fleet users: open charter enquiries (last 14 days, not closed) with how many aircraft are near each pickup, empty legs, offers waiting, permits ending within 30 days, and whether the 5:30 am check worked.
+- Settings > **Data checks**: operators with no mobile (WhatsApp impossible; tap to add one), numbers shared by several operators, aircraft that changed operator, helipads with a guessed position (managers paste the exact position).
+- Aircraft not seen for 60+ days (counted from when tracking started) and with no desk update are tagged **Possibly inactive** and ranked lower.
+- If the 5:30 am check fails, it retries once at 6:30 am.
+- The board is kept on the device, so Fleet opens instantly and refreshes once in the background.
+
 ## Where the data comes from
 | Data | Source | Notes |
 | --- | --- | --- |
@@ -51,5 +70,5 @@ Low helicopters in the hills are often out of receiver range: that is what "Oper
 A Raspberry Pi + 1090 MHz dongle running readsb, feeding adsb.lol, improves NCR coverage and gives an adsb.lol key. Put the key (and, if wanted, the receiver's own `/v2`-compatible address) in Settings; no code change.
 
 ## Tests and rollback
-- `supabase/tests/fleet/run.sh` (local Postgres): 44 checks: seed, access, places, tracking, settle, bases, empty legs, matching, desk memory, list update, rollback.
+- `supabase/tests/fleet/run.sh` (local Postgres): 74 checks: seed, access, places, tracking, settle, bases, empty legs, matching, desk memory, lead picks, quote memory, brief, offers and the public list, retry, inactive, data checks, weather cache, list update, rollback. Browser flows cover Find → Ask → Shortlist, operator page, offers, data checks and the Home brief on desktop and phone.
 - Rollback: `156_fleet_down.sql` removes only Fleet.

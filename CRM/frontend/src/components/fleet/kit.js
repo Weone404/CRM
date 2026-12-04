@@ -77,3 +77,50 @@ export function placeQuery(s) {
   return iata ? iata[1] : t.split(' — ')[0].split(',')[0].trim();
 }
 export const PREF_CLASS = { 'private-jet': 'jet', helicopter: 'helicopter', turboprop: 'turboprop', 'executive-airliner': 'jet', 'group-charter': 'jet' };
+
+// ---------------------------------------------------------------- trip check
+// Typical still-air range (km) and cruise (km/h) by size class. Approximate figures for a first check only: payload, weather and
+// the operator's own planning decide the real answer, so the screen always says "typical" and "check with the operator".
+export const PERF = {
+  light: { range: 2000, kmh: 700 }, midsize: { range: 3500, kmh: 780 }, supermid: { range: 5500, kmh: 820 }, heavy: { range: 9000, kmh: 860 },
+  airliner: { range: 6000, kmh: 820 }, turboprop: { range: 2000, kmh: 480 }, piston: { range: 900, kmh: 260 },
+  single: { range: 550, kmh: 220 }, twin: { range: 650, kmh: 250 }, balloon: { range: 0, kmh: 0 },
+};
+export const perfOf = (cls, sub) => PERF[sub] || PERF[cls] || PERF.midsize;
+export function kmBetween(a, b) {
+  const r = (d) => d * Math.PI / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2;
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+// block time ≈ distance at cruise + 15 min for climb, descent and taxi
+export const flightMin = (km, kmh) => (kmh ? Math.round((km / kmh) * 60 + 15) : null);
+
+// Sunrise / sunset (NOAA algorithm), in IST, for a date 'YYYY-MM-DD' at lat/lon. Returns { rise, set } as "HH:MM".
+export function sunTimes(lat, lon, dateStr) {
+  const d = dateStr ? new Date(`${dateStr}T12:00:00+05:30`) : new Date();
+  const day = Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86400000);
+  const g = (2 * Math.PI / 365) * (day - 1);
+  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const la = lat * Math.PI / 180;
+  const cosH = (Math.cos(90.833 * Math.PI / 180) / (Math.cos(la) * Math.cos(decl))) - Math.tan(la) * Math.tan(decl);
+  if (cosH > 1 || cosH < -1) return null;
+  const ha = Math.acos(cosH) * 180 / Math.PI;
+  const toIst = (minUtc) => { const m = Math.round(minUtc + 330 + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  return { rise: toIst(720 - 4 * (lon + ha) - eq), set: toIst(720 - 4 * (lon - ha) - eq) };
+}
+
+// METAR -> one short line for the desk
+export function wxLine(m) {
+  if (!m) return 'No weather report';
+  const vis = m.visib == null ? null : String(m.visib).includes('+') ? '10+ km' : `${(Number(m.visib) * 1.609).toFixed(Number(m.visib) * 1.609 < 5 ? 1 : 0)} km`;
+  const wind = m.wspd ? `wind ${m.wdir === 'VRB' ? 'variable' : `${m.wdir}°`} ${m.wspd} kt` : 'calm';
+  return [m.cat, m.temp != null ? `${m.temp}°C` : null, vis ? `vis ${vis}` : null, wind, m.wx].filter(Boolean).join(' · ');
+}
+export const CAT_TONE = { VFR: '#248A3D', MVFR: '#0A63CE', IFR: '#D70015', LIFR: '#AF52DE' };
+
+// Customer-facing aircraft name: "CESSNA CITATION 560XL EXCEL" -> "Cessna Citation 560XL Excel" (no registration, no operator)
+export function niceModel(m) {
+  return String(m || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim()
+    .split(' ').map((w) => (/\d/.test(w) || w.length <= 3 ? w.toUpperCase() : w[0] + w.slice(1).toLowerCase())).join(' ');
+}
