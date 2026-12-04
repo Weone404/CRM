@@ -2,6 +2,7 @@
 //   {job: "sweep"}                   all coverage circles (cron: skipped if a check ran in the last 20 h; Refresh: now, within budget)
 //   {job: "area", lat, lon}          one circle of 250 nm around a pickup point ("check this area now")
 //   {job: "sweep", retry: true}      06:30 IST job: runs only when the 05:30 check failed
+//   {job: "geo", q: "kamla nagar"}   localities in India (OpenStreetMap / Photon), cached 30 days
 //   {job: "metar", codes: [ICAO]}    airport weather from aviationweather.gov, cached 30 min in the database
 // Source: adsb.lol /v2/point (free, ODbL, keyless limit 500 calls a day per IP). Only VT- aircraft are passed on to the database.
 // The source address is a setting, so the office receiver or a proxy with the same /v2 API can replace it without a code change.
@@ -78,18 +79,49 @@ async function metar(codes: unknown) {
   return { metar: out };
 }
 
+// Locality search (Kamla Nagar, Andheri, Sector 29): OpenStreetMap data through Photon (photon.komoot.io, free, fair use).
+// Cached 30 days per text, India only, a handful of results. The browser only asks after typing stops.
+type GeoHit = { name: string; area: string | null; city: string | null; state: string | null; lat: number; lon: number; type: string | null };
+async function geo(q: unknown) {
+  const text = String(q ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (text.length < 3) return { places: [] };
+  const hit = await rpc("svc_fleet_geo_get", { p_q: text });
+  if (Array.isArray(hit)) return { places: hit, cached: true };
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(text)}&limit=10&lang=en&bbox=68,6,98,37.5`;
+    const res = await fetch(url, { headers: { "User-Agent": UA }, signal: ctl.signal });
+    if (res.status !== 200) return { places: [], error: `place search answered ${res.status}` };
+    const j = await res.json().catch(() => null) as { features?: { geometry?: { coordinates?: number[] }; properties?: Record<string, string> }[] } | null;
+    const seen = new Set<string>(); const places: GeoHit[] = [];
+    for (const f of j?.features ?? []) {
+      const p = f.properties ?? {}; const c = f.geometry?.coordinates ?? [];
+      if (p.countrycode !== "IN" || !p.name || c.length < 2) continue;
+      const area = p.district || p.locality || null;
+      const key = `${p.name}|${p.city || p.county || ""}`.toLowerCase();
+      if (seen.has(key)) continue; seen.add(key);
+      places.push({ name: p.name, area: area && area !== p.name ? area : null, city: p.city || p.county || null, state: p.state || null,
+        lat: Math.round(c[1] * 1e5) / 1e5, lon: Math.round(c[0] * 1e5) / 1e5, type: p.type || p.osm_value || null });
+      if (places.length >= 6) break;
+    }
+    await rpc("svc_fleet_geo_put", { p_q: text, p_data: places });
+    return { places };
+  } catch { return { places: [], error: "place search did not answer" } } finally { clearTimeout(t); }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   try {
-    const body = await req.json().catch(() => ({})) as { job?: string; lat?: number; lon?: number; retry?: boolean; codes?: string[] };
+    const body = await req.json().catch(() => ({})) as { job?: string; lat?: number; lon?: number; retry?: boolean; codes?: string[]; q?: string };
     const job = body.job ?? "sweep";
-    if (!["sweep", "area", "metar"].includes(job)) return json(req, 422, { detail: "job: sweep, area or metar" });
+    if (!["sweep", "area", "metar", "geo"].includes(job)) return json(req, 422, { detail: "job: sweep, area, metar or geo" });
     const cron = await cronOk(req);
     if (!cron) {
       const a = await asUser(req, "api_fleet_access") as { can_view: boolean };
       if (!a?.can_view) throw new HttpError(403, "You do not have access to Fleet");
     }
     if (job === "metar") return json(req, 200, await metar(body.codes));
+    if (job === "geo") return json(req, 200, await geo(body.q));
     if (job === "area") {
       const lat = Number(body.lat), lon = Number(body.lon);
       if (!(lat > 5 && lat < 38 && lon > 67 && lon < 98)) return json(req, 422, { detail: "Pick a place in India" });

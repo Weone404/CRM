@@ -8,6 +8,7 @@ import Icon from '../icons';
 import { Sheet, CloseX, WaIcon } from './parts';
 import { telHref, waHref, isMobile, minutes, inr, niceModel, perfOf, flightMin, classLabel } from './kit';
 import { SUB_LABEL } from './filters';
+import { RemindPicker, addCallback } from './Callbacks';
 
 const tripLine = (t) => [t.from && t.to ? `${t.fromName} → ${t.toName}` : t.fromName ? `from ${t.fromName}` : '', t.date ? new Date(`${t.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '', t.pax ? `${t.pax} passenger${t.pax > 1 ? 's' : ''}` : '']
   .filter(Boolean).join(' · ');
@@ -15,6 +16,7 @@ const tripLine = (t) => [t.from && t.to ? `${t.fromName} → ${t.toName}` : t.fr
 export function AskSheet({ items, trip, leadId, onClose, onLogged }) {
   const [done, setDone] = useState({});
   const [quote, setQuote] = useState({});
+  const [remind, setRemind] = useState(null);
   const msg = (r) => `Hello, this is Book My Charter.\nEnquiry: ${tripLine(trip) || 'charter'}.\nIs ${r.reg} (${r.model}) available? Please share your best quote including positioning.\nThank you.`;
   const log = async (r, kind, extra = {}) => {
     const ok = await run(rpc('api_fleet_note_add', { p_operator: r.op, p_kind: kind, p_body: extra.body || (kind === 'call' ? 'Asked for availability and a quote' : null),
@@ -53,14 +55,18 @@ export function AskSheet({ items, trip, leadId, onClose, onLogged }) {
                   <div className="font-semibold text-[15px] truncate">{r.operator}</div>
                   <div className="text-[12.5px] text-[rgba(60,60,67,0.65)]"><span className="fl-mono">{r.reg}</span> · {r.model}{r.seats ? ` · ${r.seats} seats` : ''}</div>
                 </div>
-                {st && <span className="fl-tag" style={{ color: '#248A3D', background: 'rgba(52,199,89,0.12)' }}>{st === 'call' ? 'Asked ✓' : st === 'quote' ? 'Quote saved ✓' : st === 'no_answer' ? 'No answer' : 'Saved'}</span>}
+                {st && <span className="fl-tag" style={{ color: '#248A3D', background: 'rgba(52,199,89,0.12)' }}>{st === 'call' ? 'Asked ✓' : st === 'quote' ? 'Quote saved ✓' : st === 'no_answer' ? 'No answer' : st === 'remind' ? 'Reminder set' : 'Saved'}</span>}
               </div>
               <div className="flex flex-wrap gap-2 mt-2.5">
                 <button type="button" className="fl-btn" style={wa ? { background: '#1FA855' } : undefined} onClick={() => ask(r)}>
                   {wa ? <>{WaIcon}Ask on WhatsApp</> : <><Icon name="phone" size={16} />Call (no mobile on file)</>}
                 </button>
                 <button type="button" className="fl-btn soft" onClick={() => log(r, 'no_answer')}>No answer</button>
+                <button type="button" className="fl-btn soft" aria-expanded={remind === r.id} onClick={() => setRemind(remind === r.id ? null : r.id)}>Call back…</button>
               </div>
+              {remind === r.id && <div className="mt-2"><RemindPicker compact onPick={async (at) => {
+                if (await addCallback({ operator: r.op, aircraft: r.id, lead: leadId, at, body: `Call back: ${tripLine(trip) || 'charter enquiry'}` })) { setRemind(null); setDone((d) => ({ ...d, [r.id]: 'remind' })); }
+              }} /></div>}
               <div className="flex gap-2 mt-2">
                 <input className="fl-input" inputMode="numeric" placeholder="Quote received ₹" value={quote[r.id] || ''} onChange={(e) => setQuote({ ...quote, [r.id]: e.target.value })}
                   onKeyDown={(e) => e.key === 'Enter' && saveQuote(r)} aria-label={`Quote from ${r.operator}`} />

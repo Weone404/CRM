@@ -115,7 +115,7 @@
 .fl-x { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; color: #DDEBFA; background: rgba(255,255,255,0.08); }
 .fl-card { margin: 12px; border-radius: 20px; background: #fff; box-shadow: 0 0 0 1px var(--line); padding: 14px; }
 .fl-card h4 { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
-.fl-card.grid { grid-template-columns: minmax(0, 1fr); }
+.fl-card.grid, .fl .grid:not([class*="grid-cols"]) { grid-template-columns: minmax(0, 1fr); }
 .fl-card .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .fl-card input[type="date"] { min-width: 0; }
 .fl-act { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
@@ -141,7 +141,7 @@
 
 /* ---------- place picker */
 .fl-pick { position: relative; }
-.fl-pick-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); border-radius: 16px; background: #fff; overflow: hidden;
+.fl-pick-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); border-radius: 16px; background: #fff; overflow-y: auto; max-height: min(380px, 52vh);
   box-shadow: 0 0 0 1px var(--line), 0 18px 40px rgba(0,0,0,0.12); animation: fl-pop .16s ease both; }
 .fl-pick-list button { width: 100%; text-align: left; padding: 10px 12px; display: flex; gap: 10px; align-items: center; }
 .fl-pick-list button:hover, .fl-pick-list button[aria-selected="true"] { background: rgba(10,99,206,0.06); }

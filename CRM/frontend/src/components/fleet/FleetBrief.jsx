@@ -3,11 +3,12 @@
 import { rpc, useLoad } from '../adsKit';
 import Icon from '../icons';
 import { ago } from './kit';
+import { DueList, markDone } from './Callbacks';
 
 const dd = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
 
 export default function FleetBrief({ go }) {
-  const [b, , err] = useLoad(() => rpc('api_fleet_brief'), [], { onFocus: false });
+  const [b, load, err] = useLoad(() => rpc('api_fleet_brief'), [], { onFocus: false });
   if (!b) return err ? null : <div className="glass-card p-4 sm:p-5 text-[13px] text-glass-secondary">Fleet brief…</div>;
   const okAt = b.check?.ok_at ? Math.floor(new Date(b.check.ok_at) / 1000) : null;
   const okToday = okAt && Date.now() / 1000 - okAt < 26 * 3600;
@@ -25,6 +26,14 @@ export default function FleetBrief({ go }) {
         </span>
       </div>
       {b.check?.enabled && !okToday && <div className="text-[12.5px] mb-1" style={{ color: '#B26A00' }}>This morning’s check didn’t succeed{b.check.error ? ` (${b.check.error})` : ''}. Press Refresh in Fleet.</div>}
+
+      {b.callbacks?.due?.length > 0 && (
+        <div className="mt-1">
+          <div className="text-[12px] font-semibold uppercase tracking-wide mt-2" style={{ color: '#A42219' }}>Call back today · {b.callbacks.due.length}</div>
+          <DueList light items={b.callbacks.due} onDone={(c) => markDone(c).then((r) => r && load())}
+            onOpen={(c) => go('fleet', null, c.aircraft_id ? { ac: c.aircraft_id } : { op: c.operator_id })} />
+        </div>
+      )}
 
       {b.leads?.length > 0 && (
         <div className="mt-1">
@@ -56,7 +65,7 @@ export default function FleetBrief({ go }) {
         {waiting > 0 && <button type="button" className="font-semibold" style={{ color: '#0A63CE' }} onClick={() => go('fleet')}>{waiting} offer{waiting > 1 ? 's' : ''} waiting ({offers.confirmed || 0} confirmed)</button>}
         {Number(offers.published || 0) > 0 && <span className="text-glass-secondary">{offers.published} published</span>}
         {b.permits?.length > 0 && <span style={{ color: '#A42219' }}>{b.permits.length} operator permit{b.permits.length > 1 ? 's' : ''} expired or ending within 30 days</span>}
-        {!b.leads?.length && !b.empty_legs?.length && !waiting && !b.permits?.length && <span className="text-glass-secondary">Nothing needs the charter desk right now.</span>}
+        {!b.leads?.length && !b.empty_legs?.length && !waiting && !b.permits?.length && !b.callbacks?.due?.length && <span className="text-glass-secondary">Nothing needs the charter desk right now.</span>}
         <button type="button" className="font-semibold ml-auto" style={{ color: '#0A63CE' }} onClick={() => go('fleet')}>Open Fleet</button>
       </div>
     </section>

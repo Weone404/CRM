@@ -256,6 +256,37 @@ SELECT public.svc_fleet_metar_put(ARRAY['VIDP'], '{"VIDP": {"rawOb": "METAR VIDP
 SELECT pg_temp.ok((SELECT m -> 'fresh' ? 'VIDP' AND m -> 'stale' = '["VABB"]' FROM (SELECT public.svc_fleet_metar_get(ARRAY['VIDP', 'VABB', 'bad!']) m) x), 'F102 weather cache: fresh vs to-fetch, junk codes ignored');
 RESET ROLE;
 
+-- ---------------------------------------------------------------- localities, callbacks, route memory, utilisation
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT pg_temp.ok((SELECT n -> 'airport' ->> 'code' = 'VIDP' AND (n -> 'airport' ->> 'km')::int BETWEEN 10 AND 30 FROM (SELECT public.api_fleet_nearest(28.6814, 77.2054) n) x),
+  'F107 a Delhi neighbourhood (Kamla Nagar) maps to its nearest airport');
+SELECT pg_temp.ok((SELECT n -> 'helipad' ->> 'ident' = 'BMC-PHT' FROM (SELECT public.api_fleet_nearest(30.58, 79.04) n) x), 'F108 a hill village maps to its nearest helipad');
+SELECT pg_temp.fails('SELECT public.api_fleet_nearest(51.5, -0.12)', '%outside India%', 'F109 nearest refuses places outside India');
+SELECT pg_temp.fails('SELECT public.api_fleet_callback_add(pg_temp.opid(''VT-CVV''), now() - interval ''1 day'')', '%next 60 days%', 'F110 a reminder cannot be in the past');
+SELECT public.api_fleet_callback_add(pg_temp.opid('VT-CVV'), now() + interval '10 minutes', NULL, pg_temp.aid('VT-CVV'));
+SELECT public.api_fleet_callback_add(pg_temp.opid('VT-CVV'), now() + interval '20 days', 'Ask about Diwali rates');
+SELECT pg_temp.ok((SELECT jsonb_array_length(c -> 'due') = 1 AND (c ->> 'later')::int = 1 AND c -> 'due' -> 0 ->> 'body' = 'Call back' AND c -> 'due' -> 0 ->> 'reg' = 'VT-CVV'
+  FROM (SELECT public.api_fleet_callbacks() c) x), 'F111 callbacks due today vs later');
+SELECT pg_temp.ok((SELECT jsonb_array_length(b -> 'callbacks' -> 'due') = 1 FROM (SELECT public.api_fleet_brief() b) x), 'F112 the Home brief shows callbacks due');
+SELECT public.api_fleet_callback_done((SELECT (public.api_fleet_callbacks() -> 'due' -> 0 ->> 'id')::bigint));
+SELECT pg_temp.ok((SELECT jsonb_array_length(public.api_fleet_callbacks() -> 'due')) = 0, 'F113 ticking a callback clears it');
+SELECT pg_temp.ok((SELECT jsonb_array_length(r) >= 2 AND r -> 0 ->> 'kind' IN ('quote', 'won') AND NOT (r -> 0 ->> 'reverse')::boolean FROM (SELECT public.api_fleet_route('VABB', 'VIDP') r) x)
+  AND (SELECT (public.api_fleet_route('VIDP', 'VABB') -> 0 ->> 'reverse')::boolean), 'F114 route memory finds earlier quotes, both directions');
+SELECT pg_temp.ok((SELECT public.api_fleet_route('VABB', 'nowhere')) = '[]', 'F115 route memory with an unknown place is empty, not an error');
+RESET ROLE;
+INSERT INTO public.fleet_flight (aircraft_id, off_at, on_at, ended) VALUES (pg_temp.aid('VT-CVV'), now() - interval '3 days', now() - interval '3 days' + interval '2 hours', 'landed'),
+  (pg_temp.aid('VT-CVV'), now() - interval '40 days', now() - interval '40 days' + interval '1 hour', 'landed');
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT pg_temp.ok((SELECT (x ->> 'f30')::int >= 1 FROM jsonb_array_elements(public.api_fleet_board() -> 'aircraft') x WHERE x ->> 'reg' = 'VT-CVV')
+  AND (SELECT x ? 'ph' FROM jsonb_array_elements(public.api_fleet_board() -> 'operators') x LIMIT 1), 'F116 board carries flights in 30 days and operator phone (CSV)');
+RESET ROLE;
+SET ROLE service_role;
+SELECT public.svc_fleet_geo_put('Kamla Nagar ', '[{"name": "Kamla Nagar", "lat": 28.68, "lon": 77.2}]');
+SELECT pg_temp.ok((SELECT public.svc_fleet_geo_get('kamla nagar') -> 0 ->> 'name') = 'Kamla Nagar', 'F117 locality cache is case and space insensitive');
+RESET ROLE;
+SELECT pg_temp.fails('SET ROLE authenticated; SELECT public.svc_fleet_geo_get(''x'')', '%permission denied%', 'F118 the locality cache is for the Edge Function only');
+RESET ROLE;
+
 -- ---------------------------------------------------------------- list update
 CREATE TEMP TABLE rows_ AS SELECT jsonb_agg(jsonb_build_object('sno', o.dgca_sno, 'name', o.name, 'address', o.address, 'city', o.city,
     'phones', to_jsonb(o.phones), 'emails', to_jsonb(o.emails), 'aop', o.aop_no, 'valid', o.aop_valid_until,

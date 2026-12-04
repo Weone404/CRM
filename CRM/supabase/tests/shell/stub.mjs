@@ -229,6 +229,11 @@ http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     return req.on('end', () => {
       const j = JSON.parse(body || '{}');
+      if (j.job === 'geo') {
+        const all = [{ name: 'Kamla Nagar', area: 'North Delhi', city: 'Delhi', state: 'Delhi', lat: 28.6814, lon: 77.2054, type: 'district' },
+          { name: 'Kamla Nagar', area: null, city: 'Agra', state: 'Uttar Pradesh', lat: 27.2167, lon: 78.0167, type: 'district' }];
+        return send(res, 200, { places: /kamla/i.test(j.q || '') ? all : [] });
+      }
       if (j.job === 'metar') {
         const ob = Math.floor(Date.now() / 1000) - 1500;
         const demo = { VABB: { raw: 'METAR VABB 041000Z 29008KT 4000 HZ NSC 31/19 Q1012', obs: ob, temp: 31, wdir: 290, wspd: 8, visib: '2.5', cat: 'MVFR', wx: 'HZ' },

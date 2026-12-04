@@ -40,6 +40,15 @@ The charter desk's private view of India's non-scheduled fleet. Internal only: n
 - If the 5:30 am check fails, it retries once at 6:30 am.
 - The board is kept on the device, so Fleet opens instantly and refreshes once in the background.
 
+## Areas, Char Dham, callbacks, route memory
+
+- **Any area or town** (Kamla Nagar, Andheri, Sector 29) works in Filters > Near a place and in Find aircraft. Airports and helipads come from our list; areas come from OpenStreetMap through Photon (photon.komoot.io, free, fair use), asked only after typing stops and cached 30 days. A picked area shows its nearest main airport (a smaller strip only if it is over 100 km closer) and helipad within 60 km; Find flies from that airport, or the helipad when only helicopters are asked or there is no airport within 100 km. Radius now starts at 25 km.
+- **Char Dham**: the "Char Dham helicopters" view shows today's sunrise/sunset at Kedarnath, one-tap helipads (Sahastradhara, Phata, Guptkashi, Kedarnath, Badrinath, Kharsali, Harsil, Gauchar; BMC-* positions are approximate until fixed in Data checks) and Find Dehradun → Kedarnath.
+- **Utilisation**: flights seen in the last 30 days on each list row, in Find results, and sorts "Busiest" / "Least flown". Counts only what receivers saw.
+- **Callback reminders**: "Remind me to call back" on any aircraft (in 1 hour, 6 pm, tomorrow 10 am, or a time) and "Call back…" in Ask operators. Due ones show at the top of Fleet and in the Home brief with Call / WhatsApp / Done.
+- **This route before**: in Find, earlier quotes and wins on the same route (either direction, 18 months).
+- **CSV** of whatever the list shows (opens in Excel), and shortcuts: `/` search, `F` Find aircraft, `R` Refresh (not while typing or with a window open).
+
 ## Where the data comes from
 | Data | Source | Notes |
 | --- | --- | --- |
@@ -70,5 +79,5 @@ Low helicopters in the hills are often out of receiver range: that is what "Oper
 A Raspberry Pi + 1090 MHz dongle running readsb, feeding adsb.lol, improves NCR coverage and gives an adsb.lol key. Put the key (and, if wanted, the receiver's own `/v2`-compatible address) in Settings; no code change.
 
 ## Tests and rollback
-- `supabase/tests/fleet/run.sh` (local Postgres): 74 checks: seed, access, places, tracking, settle, bases, empty legs, matching, desk memory, lead picks, quote memory, brief, offers and the public list, retry, inactive, data checks, weather cache, list update, rollback. Browser flows cover Find → Ask → Shortlist, operator page, offers, data checks and the Home brief on desktop and phone.
+- `supabase/tests/fleet/run.sh` (local Postgres): 86 checks: seed, access, places, tracking, settle, bases, empty legs, matching, desk memory, lead picks, quote memory, brief, offers and the public list, retry, inactive, data checks, weather cache, nearest airport for an area, callbacks, route memory, utilisation, locality cache, list update, rollback. Browser flows cover Find → Ask → Shortlist, operator page, offers, data checks and the Home brief on desktop and phone.
 - Rollback: `156_fleet_down.sql` removes only Fleet.

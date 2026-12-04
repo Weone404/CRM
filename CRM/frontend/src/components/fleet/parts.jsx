@@ -40,21 +40,46 @@ export function CloseX({ onClick }) {
 }
 
 // Airport / heliport / city search. value: {code, name, city, ...} or null.
-export function PlacePicker({ value, onChange, placeholder = 'City or airport', autoFocus, label }) {
-  const [q, setQ] = useState(value ? (value.city || value.name) : '');
+const placeLabel = (p) => (!p ? '' : p.kind === 'locality' ? [p.name, p.city].filter(Boolean).join(', ') : p.city ? `${p.city} · ${p.code || p.ident}` : p.name);
+
+// Airports and helipads from our list; with `localities` it also finds any neighbourhood or town in India (OpenStreetMap),
+// and a picked locality carries its nearest airport and helipad (api_fleet_nearest).
+export function PlacePicker({ value, onChange, placeholder = 'City or airport', autoFocus, label, localities = false }) {
+  const [q, setQ] = useState(value ? placeLabel(value) : '');
   const [list, setList] = useState([]);
+  const [geo, setGeo] = useState(null);                       // null = not asked, [] = asked, nothing
+  const [searched, setSearched] = useState('');
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const seq = useRef(0);
-  useEffect(() => { if (value) setQ(value.city ? `${value.city} · ${value.code || value.ident}` : value.name); }, [value?.ident]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (value) setQ(placeLabel(value)); }, [value?.ident, value?.lat]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const term = q.replace(/ · [A-Z0-9-]+$/, '').trim();
-    if (!open || term.length < 2) { setList([]); return undefined; }
+    if (!open || term.length < 2) { setList([]); setGeo(null); setSearched(''); return undefined; }
     const my = ++seq.current;
-    const t = setTimeout(() => rpc('api_fleet_place_search', { p_q: term, p_limit: 7 }).then((r) => { if (my === seq.current) { setList(r || []); setHi(0); } }, () => {}), 160);
+    const t = setTimeout(() => rpc('api_fleet_place_search', { p_q: term, p_limit: 7 }).then((r) => {
+      if (my !== seq.current) return;
+      setList(r || []); setHi(0); setSearched(term);
+      // localities: only when our airports don't already answer it well, and only after typing stops
+      if (localities && term.length >= 3 && (r || []).length < 3) {
+        setGeo(undefined);
+        fleetFn({ job: 'geo', q: term }).then((g) => { if (my === seq.current) setGeo(g?.places || []); }, () => { if (my === seq.current) setGeo([]); });
+      } else setGeo(null);
+    }, () => {}), localities ? 350 : 160);
     return () => clearTimeout(t);
-  }, [q, open]);
-  const pick = (p) => { onChange(p); setOpen(false); setQ(p.city ? `${p.city} · ${p.code || p.ident}` : p.name); };
+  }, [q, open, localities]);
+  const geoList = Array.isArray(geo) ? geo.map((g) => ({ ...g, kind: 'locality', ident: `geo:${g.lat},${g.lon}` })) : [];
+  const all = [...list, ...geoList];
+  const pick = async (p) => {
+    setOpen(false);
+    if (p.kind === 'locality') {
+      setQ(placeLabel(p));
+      const n = await rpc('api_fleet_nearest', { p_lat: p.lat, p_lon: p.lon }).catch(() => null);
+      onChange({ ...p, nearest: n });
+    } else { onChange(p); setQ(placeLabel(p)); }
+  };
+  const term = q.replace(/ · [A-Z0-9-]+$/, '').trim();
+  const showEmpty = open && searched && searched === term && !all.length && geo !== undefined;
   return (
     <div className="fl-pick">
       {label && <div className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)] mb-1">{label}</div>}
@@ -62,24 +87,34 @@ export function PlacePicker({ value, onChange, placeholder = 'City or airport', 
         onChange={(e) => { setQ(e.target.value); setOpen(true); if (!e.target.value) onChange(null); }}
         onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
-          if (!list.length) return;
-          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(list.length - 1, h + 1)); }
+          if (!all.length) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(all.length - 1, h + 1)); }
           if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
-          if (e.key === 'Enter') { e.preventDefault(); pick(list[hi]); }
+          if (e.key === 'Enter') { e.preventDefault(); pick(all[hi]); }
         }} />
-      {open && list.length > 0 && (
+      {open && (all.length > 0 || geo === undefined || showEmpty) && (
         <div className="fl-pick-list" role="listbox">
-          {list.map((p, i) => (
-            <button key={p.ident} type="button" role="option" aria-selected={i === hi} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(p)}>
-              <span className="w-9 h-9 rounded-xl grid place-items-center shrink-0" style={{ background: p.kind === 'heliport' ? 'rgba(255,179,64,0.14)' : 'rgba(10,99,206,0.08)', color: p.kind === 'heliport' ? '#B86E00' : '#0A63CE' }}>
-                <Icon name={p.kind === 'heliport' ? 'pin' : 'plane'} size={17} />
-              </span>
-              <span className="min-w-0">
-                <span className="block font-semibold text-[14px] truncate">{p.city || p.name} <span className="fl-mono text-[12px] text-[rgba(60,60,67,0.6)]">{p.iata || p.code}</span></span>
-                <span className="block text-[12px] text-[rgba(60,60,67,0.6)] truncate">{p.name}{p.runway_ft ? ` · runway ${p.runway_ft.toLocaleString('en-IN')} ft` : ''}{p.approx ? ' · approximate position' : ''}</span>
-              </span>
-            </button>
+          {all.map((p, i) => (
+            <div key={p.ident}>
+              {p.kind === 'locality' && (i === 0 || all[i - 1].kind !== 'locality') && <div className="px-3 pt-2 pb-1 text-[11px] font-bold uppercase tracking-wide text-[rgba(60,60,67,0.5)]">Areas and towns</div>}
+              <button type="button" role="option" aria-selected={i === hi} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(p)} className="w-full">
+                <span className="w-9 h-9 rounded-xl grid place-items-center shrink-0" style={{ background: p.kind === 'heliport' ? 'rgba(255,179,64,0.14)' : p.kind === 'locality' ? 'rgba(52,199,89,0.12)' : 'rgba(10,99,206,0.08)', color: p.kind === 'heliport' ? '#B86E00' : p.kind === 'locality' ? '#248A3D' : '#0A63CE' }}>
+                  <Icon name={p.kind === 'airport' || p.kind === 'airstrip' || (p.kind !== 'heliport' && p.kind !== 'locality') ? 'plane' : 'pin'} size={17} />
+                </span>
+                <span className="min-w-0 text-left">
+                  {p.kind === 'locality' ? <>
+                    <span className="block font-semibold text-[14px] truncate">{p.name}</span>
+                    <span className="block text-[12px] text-[rgba(60,60,67,0.6)] truncate">{[p.area, p.city, p.state].filter(Boolean).join(', ')}</span>
+                  </> : <>
+                    <span className="block font-semibold text-[14px] truncate">{p.city || p.name} <span className="fl-mono text-[12px] text-[rgba(60,60,67,0.6)]">{p.iata || p.code}</span></span>
+                    <span className="block text-[12px] text-[rgba(60,60,67,0.6)] truncate">{p.name}{p.runway_ft ? ` · runway ${p.runway_ft.toLocaleString('en-IN')} ft` : ''}{p.approx ? ' · approximate position' : ''}</span>
+                  </>}
+                </span>
+              </button>
+            </div>
           ))}
+          {geo === undefined && <div className="px-3 py-2.5 text-[12.5px] text-[rgba(60,60,67,0.6)]">Looking for areas and towns…</div>}
+          {showEmpty && <div className="px-3 py-2.5 text-[12.5px] text-[rgba(60,60,67,0.65)]">No airport or helipad matches “{term}”.{localities ? ' No area or town found either: try the city name (e.g. Delhi).' : ' Try the city name (e.g. Delhi) or the airport code.'}</div>}
         </div>
       )}
     </div>
