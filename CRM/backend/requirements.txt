@@ -16,5 +16,5 @@ boto3==1.35.49
 Pillow==12.3.0
 pillow-heif==0.21.0
 # FlightBridge AI engine (pinned commit; update the hash to upgrade)
-flightbridge @ https://github.com/nikkk07/FlightBridge-AI/archive/2461d456933cc085b40ec94994c49dec8618c0a9.zip
+flightbridge @ https://github.com/nikkk07/FlightBridge-AI/archive/cbdd402157bbe379ad64feda06b7f455c7f8236d.zip
 openpyxl==3.1.5
