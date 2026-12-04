@@ -11,8 +11,10 @@ import './leads.css';
 
 const AdsLeadWindow = lazy(() => import('../AdsLeads').then((m) => ({ default: m.AdsLeadWindow })));
 
-const SOURCES = [['all', 'All'], ['website', 'Website'], ['justdial', 'JustDial'], ['walkin', 'Walk-in'], ['meta', 'Meta'], ['google', 'Google']];
-const STATUSES = [['active', 'Active'], ['tocall', 'To call'], ['followups', 'Follow-ups'], ['interested', 'Interested'],
+const SOURCES = [['all', 'All'], ['website', 'Website'], ['justdial', 'JustDial'], ['walkin', 'Walk-in'], ['manual', 'Added by team'], ['meta', 'Meta'], ['google', 'Google']];
+const SOURCE_NAME = Object.fromEntries(SOURCES);
+const STATUS_NAME = { active: 'Active', tocall: 'To call', followups: 'Follow-ups', interested: 'Interested', unreachable: 'Unreachable', closed: 'Closed', invalid: 'Invalid', quarantine: 'Quarantine', now: 'To call now', today: 'Due later today', newtoday: 'New today' };
+const STATUSES = [['active', 'Active'], ['all', 'All'], ['tocall', 'To call'], ['followups', 'Follow-ups'], ['interested', 'Interested'],
   ['unreachable', 'Unreachable'], ['closed', 'Closed'], ['invalid', 'Invalid'], ['quarantine', 'Quarantine']];
 const SPECIAL = { now: 'To call now', today: 'Due later today', newtoday: 'New today' };
 const LEGACY = { pending: 'tocall', all: 'active', interested: 'interested', justdial: 'active' };
@@ -23,9 +25,11 @@ const ago = (iso) => {
   return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
 const srcLabel = (r) => (r.source === 'justdial' ? 'JustDial' : r.source === 'walkin' ? 'Walk-in'
+  : r.source === 'manual' ? `${r.source_label || 'Added'} · by team`
   : r.source === 'website' ? (/^website$/i.test(r.source_label || '') ? 'Website' : r.source_label) : r.source_label);
 
 function inStatus(r, s, line) {
+  if (s === 'all') return true;
   if (s === 'active') return ['tocall', 'followups', 'interested'].includes(r.bucket);
   if (s === 'now') return !r.quarantined && (line.overdue || (r.state === 'new') || (r.state === 'not_reachable' && (!line.nextIso || Date.parse(line.nextIso) <= Date.now())));
   if (s === 'today') return line.dueToday && !line.overdue;
@@ -92,7 +96,7 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
     const t = q.trim().toLowerCase(); const d = digits(q);
     if (!t) return all;
     return all.filter(({ r }) => (r.name || '').toLowerCase().includes(t) || (r.city || '').toLowerCase().includes(t)
-      || (r.course || '').toLowerCase().includes(t) || (d.length >= 3 && digits(r.phone).includes(d.replace(/^(91|0)(?=\d{10}$)/, ''))));
+      || (r.course || '').toLowerCase().includes(t) || srcLabel(r).toLowerCase().includes(t) || (d.length >= 3 && digits(r.phone).includes(d.replace(/^(91|0)(?=\d{10}$)/, ''))));
   }, [all, q]);
   const count = (s, src) => searched.filter(({ r, line }) => (src === 'all' || r.source === src) && inStatus(r, s, line)).length;
   const rows = useMemo(() => searched.filter(({ r, line }) => (source === 'all' || r.source === source) && inStatus(r, status, line))
@@ -146,7 +150,7 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
       </div>
 
       <div className="lh-chips" role="group" aria-label="Source">
-        {SOURCES.filter(([k]) => k === 'all' || k === source || count('active', k) + count(status, k) > 0 || ['website', 'meta'].includes(k)).map(([k, l]) => (
+        {SOURCES.filter(([k]) => k === 'all' || k === source || ['website', 'meta'].includes(k) || searched.some(({ r }) => r.source === k)).map(([k, l]) => (
           <button key={k} type="button" className="lh-chip" aria-pressed={source === k} onClick={() => pick({ source: k === 'all' ? undefined : k })}>
             {l}<span className="lh-chip-n">{count(status, k)}</span>
           </button>
@@ -166,7 +170,9 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
       </div>
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-[13px] text-glass-secondary" data-testid="lh-count">{data ? `${rows.length} lead${rows.length === 1 ? '' : 's'}` : ''}</span>
+        <span className="text-[13px] text-glass-secondary" data-testid="lh-count">{data ? `${rows.length} lead${rows.length === 1 ? '' : 's'}` : ''}
+          {data && (source !== 'all' || status !== 'active') && <> · {[source !== 'all' && SOURCE_NAME[source], status !== 'active' && STATUS_NAME[status]].filter(Boolean).join(' · ')}
+            {' '}<button type="button" className="ta-more" style={{ minHeight: 0 }} onClick={() => pick({ status: undefined, source: undefined })}>Clear</button></>}</span>
         <div className="lh-seg lh-sort" role="group" aria-label="Sort">
           {[['newest', 'Newest first'], ['due', 'Due first']].map(([k, l]) => (
             <button key={k} type="button" className="lh-seg-btn" aria-pressed={sort === k} aria-selected={sort === k} onClick={() => pick({ sort: k })}>{l}</button>
@@ -183,11 +189,18 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
       {!data && !error && <div className="lh-grid">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="lh-card lh-skel" aria-hidden="true" />)}</div>}
       {data && rows.length === 0 && (
         <div className="glass-card p-6 text-center" data-testid="lh-empty">
-          <p className="text-[15px] font-semibold text-glass-primary mb-1">{q ? `No leads match "${q}"` : status === 'now' ? 'Nobody to call right now' : 'No leads here'}</p>
-          <p className="text-sm text-glass-secondary mb-3">{q ? 'Check the spelling, or search by phone number.' : 'Try another filter.'}</p>
+          <p className="text-[15px] font-semibold text-glass-primary mb-1">
+            {q ? `No leads match "${q}"` : source !== 'all' && status !== 'active' ? `No ${SOURCE_NAME[source] || source} leads in ${STATUS_NAME[status] || status}`
+              : status === 'now' ? 'Nobody to call right now' : 'No leads here'}
+          </p>
+          <p className="text-sm text-glass-secondary mb-3">
+            {q ? 'Check the spelling, or search by phone number.'
+              : source !== 'all' && count('all', source) > 0 ? `There ${count('all', source) === 1 ? 'is' : 'are'} ${count('all', source)} ${SOURCE_NAME[source]} lead${count('all', source) === 1 ? '' : 's'} with other statuses.` : 'Try another filter.'}
+          </p>
           <div className="flex justify-center gap-2 flex-wrap">
             {q && <button type="button" className="lh-btn" onClick={() => setQ('')}>Clear search</button>}
-            {(status !== 'active' || source !== 'all') && <button type="button" className="lh-btn" onClick={() => pick({ status: undefined, source: undefined })}>Show all active leads</button>}
+            {source !== 'all' && status !== 'all' && count('all', source) > 0 && <button type="button" className="lh-btn lh-btn-primary" onClick={() => pick({ status: 'all' })}>See all {count('all', source)} {SOURCE_NAME[source]} leads</button>}
+            {(status !== 'active' || source !== 'all') && <button type="button" className="lh-btn" onClick={() => pick({ status: undefined, source: undefined })}>Clear filters</button>}
           </div>
         </div>
       )}

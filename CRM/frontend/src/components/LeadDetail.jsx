@@ -16,6 +16,7 @@ import Icon from './icons';
 import { TEMP, temperature } from '../utils/leadPlan';
 import { Section, Timeline, historyOf, useWorkspace } from './leads/LeadPlanner';
 import LeadWork, { LeadWorkBar } from './leads/LeadWork';
+import { organicSource } from './leads/hub';
 import './leads/leads.css';
 import { navigate } from '../utils/route';
 import { placeQuery, PREF_CLASS } from './fleet/kit';
@@ -74,11 +75,12 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
     ['Requirements', trip.additionalRequirements], ['Page', trip.sourcePath],
   ].filter(([, v]) => v !== null && v !== undefined && v !== '') : [];
 
+  const src = organicSource(lead);
   const about = [
     !isCharter && ['Course', lead.course_interest],
     lead.guardian_name && ['Guardian', lead.guardian_name],
     !isCharter && ['Address', lead.address],
-    (lead.utm_source || lead.utm_campaign) && ['Source', [lead.utm_source, lead.utm_medium, lead.utm_campaign].filter(Boolean).join(' / ')],
+    ['Came from', src.detail],
     ['Received', lead.created_at ? new Date(lead.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }) : null],
     ws?.owner && ['Looked after by', ws.owner.name],
   ].filter((r) => r && r[1]);
@@ -101,7 +103,7 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
                   <Pill fg="#0058C2" bg="rgba(0,122,255,0.10)">{lead.status === 'new' || !lead.status ? 'New' : lead.status}</Pill>
                   {temp && <Pill fg={TEMP[temp].fg} bg={TEMP[temp].bg} dot={TEMP[temp].dot}>{TEMP[temp].label}</Pill>}
                   {lead.interest_track && <Pill>{lead.interest_track}</Pill>}
-                  {lead.utm_source && <Pill>{lead.utm_source}</Pill>}
+                  <Pill fg={src.key === 'walkin' ? '#8A4B00' : undefined} bg={src.key === 'walkin' ? '#FFF4E5' : undefined}>{src.key === 'walkin' ? 'Walk-in enquiry' : src.label}</Pill>
                   {lead.created_at && <Pill>{formatRelativeTime(lead.created_at)}</Pill>}
                   {isCharter && <Pill>{charterRef(lead.id)}</Pill>}
                 </div>

@@ -108,3 +108,17 @@ export const intl = (s) => {
 export const showPhone = (s) => { const n = intl(s); return n.startsWith('91') && n.length === 12 ? `${n.slice(2, 7)} ${n.slice(7)}` : (n ? `+${n}` : ''); };
 export const waHref = (s) => { const n = intl(s); return n ? `https://wa.me/${n}` : null; };
 export const telHref = (s) => { const n = intl(s); return n ? `tel:+${n}` : null; };
+
+// Where a website / JustDial / walk-in lead came from, in words (same rules as crm_private.lead_source_key, migration 157).
+const FORM = { popup: 'pop-up form', 'contact-page': 'contact form', website: 'enquiry form' };
+export function organicSource(l) {
+  const src = String(l?.utm_source || '').trim(); const med = String(l?.utm_medium || '').trim(); const camp = String(l?.utm_campaign || '').trim();
+  const manual = med.toLowerCase() === 'manual';
+  if (/^justdial/i.test(src)) return { key: 'justdial', label: 'JustDial', detail: manual ? 'JustDial enquiry · added by the team' : 'JustDial enquiry' };
+  if (/^walk/i.test(src)) return { key: 'walkin', label: 'Walk-in', detail: 'Walk-in enquiry · added by the team' };
+  if (manual) return { key: 'manual', label: src || 'Added by team', detail: `${src || 'Enquiry'} · added by the team` };
+  const page = [camp, med].find((x) => x.startsWith('/'));
+  const form = FORM[med.toLowerCase()];
+  const site = !src || /^website$/i.test(src) ? 'Website' : src;
+  return { key: 'website', label: site, detail: [site, form && `${form}${page ? ` on ${page}` : ''}`, !form && page ? `page ${page}` : null].filter(Boolean).join(' · ') };
+}
