@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { rpc, run, Spinner } from '../adsKit';
 import Icon from '../icons';
 import { showToast } from '../../utils/toast';
-import { Sheet, CloseX, PlacePicker, ContactRow, fleetFn } from './parts';
+import { Sheet, CloseX, PlacePicker, ContactRow, fleetFn, liveCheck } from './parts';
 import { AskSheet, ShortlistSheet } from './DeskActions';
 import { CLASSES, classLabel, ago, minutes, shortPlaceName, inr, kmBetween, perfOf, flightMin, sunTimes, wxLine, CAT_TONE } from './kit';
 import { subOf, SUB_LABEL } from './filters';
@@ -31,7 +31,7 @@ function Via({ p, used }) {
     {h && used.ident !== h.ident ? ` · helipad ${h.name} ${h.km} km` : a && used.ident !== a.ident ? ` · airport ${a.iata || a.code} ${a.km} km` : ''}</div>;
 }
 
-export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOnMap }) {
+export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOnMap, onRefreshed }) {
   const [from, setFrom] = useState(null);                   // airport / helipad used for matching
   const [to, setTo] = useState(null);
   const [fromIn, setFromIn] = useState(null);               // what was typed: may be a locality (Kamla Nagar)
@@ -112,14 +112,20 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
   const nameOf = (typed, used) => (typed?.kind === 'locality' ? typed.name : used ? (used.city || used.name) : '');
   const trip = { from: from?.ident, to: to?.ident, fromName: nameOf(fromIn, from), toName: nameOf(toIn, to), pax, date };
 
-  const checkArea = async () => {
-    if (!from) return;
-    setChecking(true);
-    const r = await run(fleetFn({ job: 'area', lat: from.lat, lon: from.lon }));
+  // Positions refresh by themselves: picking a pickup (or opening from a lead) checks live around it, once per 30 min per area.
+  const [liveSt, setLive] = useState(null);                   // { st: 'checking' | 'done' | 'fresh' | 'skipped' | 'error', n, why }
+  const checkArea = async (force = false) => {
+    if (!from?.lat) return;
+    setChecking(true); setLive({ st: 'checking' });
+    try {
+      const r = await liveCheck(from.lat, from.lon, { force });
+      if (r?.fresh) setLive({ st: 'fresh' });
+      else if (r?.skipped) setLive({ st: 'skipped', why: r.skipped === 'daily budget used' ? 'today’s live-data limit is used up (resets at midnight)' : r.skipped });
+      else { setLive({ st: 'done', n: r?.matched ?? 0, at: Date.now() }); search(); onRefreshed?.(); }
+    } catch (e) { setLive({ st: 'error', why: e.message }); }
     setChecking(false);
-    if (r?.skipped) showToast(r.skipped === 'daily budget used' ? 'Today’s live-data limit is used up. It resets at midnight.' : `Not checked: ${r.skipped}`, 'info');
-    else if (r) { showToast(`Checked live around ${from.city || from.name}: ${r.matched ?? 0} of our aircraft seen`, 'success'); search(); }
   };
+  useEffect(() => { if (from?.lat) checkArea(false); }, [from?.ident]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
@@ -210,9 +216,17 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
           {res && (
             <div className="flex items-center gap-2 px-1 text-[12.5px] text-[rgba(60,60,67,0.7)]">
               <span className="flex-1">{res.results.length} matches near <b>{res.from?.city || res.from?.name}</b>{res.to ? <> for <b>{res.to.city || res.to.name}</b>{res.to.kind === 'heliport' ? ' (helipad: helicopters only)' : ''}</> : null}</span>
-              <button type="button" className="fl-btn soft" style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }} onClick={checkArea} disabled={checking}>
-                {checking ? <Spinner /> : <Icon name="refresh" size={14} />}Check live now
+              <button type="button" className="fl-btn soft" style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }} onClick={() => checkArea(true)} disabled={checking}>
+                {checking ? <Spinner /> : <Icon name="refresh" size={14} />}{checking ? 'Checking…' : 'Check again'}
               </button>
+            </div>
+          )}
+          {liveSt && (
+            <div className="px-1 text-[12px]" style={{ color: liveSt.st === 'skipped' || liveSt.st === 'error' ? '#B25000' : 'rgba(60,60,67,0.62)' }}>
+              {liveSt.st === 'checking' ? `Checking live positions around ${from?.city || from?.name}…`
+                : liveSt.st === 'done' ? `Live positions checked just now: ${liveSt.n} of our aircraft seen around ${from?.city || from?.name}.`
+                  : liveSt.st === 'fresh' ? `Live positions around ${from?.city || from?.name} were checked in the last 30 minutes.`
+                    : `Live check not done: ${liveSt.why}. Showing the latest known positions.`}
             </div>
           )}
           {res && res.results.length === 0 && <div className="text-center text-[14px] text-[rgba(60,60,67,0.62)] py-6">Nothing matches. Try fewer passengers or another aircraft type.</div>}

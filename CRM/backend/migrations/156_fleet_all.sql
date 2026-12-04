@@ -160,8 +160,16 @@ CREATE INDEX IF NOT EXISTS fleet_offer_status_idx ON public.fleet_offer (status,
 
 -- Airport weather (METAR from aviationweather.gov), cached 30 minutes so the desk never hammers the source.
 CREATE TABLE IF NOT EXISTS public.fleet_metar (icao text PRIMARY KEY, data jsonb, fetched_at timestamptz NOT NULL DEFAULT now());
--- Locality search answers (OpenStreetMap via Photon), cached 30 days so the same words are asked once.
-CREATE TABLE IF NOT EXISTS public.fleet_geo (q text PRIMARY KEY, data jsonb NOT NULL, fetched_at timestamptz NOT NULL DEFAULT now());
+-- India's areas and towns (Kamla Nagar, Andheri, Phata) from GeoNames (CC BY 4.0), loaded once with CRM/tools/fleet/geonames_areas.py
+-- and Table Editor > Import CSV. Searched inside the database: no outside service at run time.
+CREATE TABLE IF NOT EXISTS public.fleet_area (
+  id int PRIMARY KEY, name text NOT NULL, alt text, district text, state text, kind text, pop int,
+  lat double precision NOT NULL, lon double precision NOT NULL);
+CREATE INDEX IF NOT EXISTS fleet_area_name_idx ON public.fleet_area USING gin (lower(name) extensions.gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS fleet_area_alt_idx ON public.fleet_area USING gin (lower(coalesce(alt, '')) extensions.gin_trgm_ops);
+DROP TABLE IF EXISTS public.fleet_geo;                  -- earlier try (Photon refuses the Edge network)
+DROP FUNCTION IF EXISTS public.svc_fleet_geo_get(text);
+DROP FUNCTION IF EXISTS public.svc_fleet_geo_put(text, jsonb);
 -- Callback reminders: a note with a time to call the operator back; done when the desk ticks it.
 ALTER TABLE public.fleet_note ADD COLUMN IF NOT EXISTS remind_at timestamptz;
 ALTER TABLE public.fleet_note ADD COLUMN IF NOT EXISTS done_at timestamptz;
@@ -178,7 +186,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['fleet_access', 'fleet_settings', 'fleet_list_import', 'fleet_place', 'fleet_operator', 'fleet_aircraft',
-    'fleet_flight', 'fleet_note', 'fleet_sweep_log', 'fleet_sighting', 'fleet_pick', 'fleet_offer', 'fleet_metar', 'fleet_geo'] LOOP
+    'fleet_flight', 'fleet_note', 'fleet_sweep_log', 'fleet_sighting', 'fleet_pick', 'fleet_offer', 'fleet_metar', 'fleet_area'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
     EXECUTE format('GRANT ALL ON public.%I TO service_role', t);
@@ -1109,16 +1117,22 @@ BEGIN
      ORDER BY crm_private.fleet_km(p_lat, p_lon, p.lat, p.lon) LIMIT 1));
 END $$;
 
-CREATE OR REPLACE FUNCTION public.svc_fleet_geo_get(p_q text) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT data FROM public.fleet_geo WHERE q = lower(btrim(p_q)) AND fetched_at > now() - interval '30 days';
-$$;
-CREATE OR REPLACE FUNCTION public.svc_fleet_geo_put(p_q text, p_data jsonb) RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
-  INSERT INTO public.fleet_geo (q, data, fetched_at) VALUES (lower(btrim(p_q)), coalesce(p_data, '[]'), now())
-  ON CONFLICT (q) DO UPDATE SET data = EXCLUDED.data, fetched_at = now();
-  DELETE FROM public.fleet_geo WHERE fetched_at < now() - interval '60 days';
-$$;
+-- Areas and towns by name: starts-with first, then word-start ("nagar" finds Kamla Nagar), then the alternate names; bigger places first.
+CREATE OR REPLACE FUNCTION public.api_fleet_area_search(p_q text, p_limit int DEFAULT 6) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE q text := lower(regexp_replace(btrim(coalesce(p_q, '')), '\s+', ' ', 'g'));
+BEGIN
+  PERFORM crm_private.fleet_require();
+  IF length(q) < 3 THEN RETURN '[]'; END IF;
+  RETURN coalesce((SELECT jsonb_agg(jsonb_build_object('name', x.name, 'area', nullif(x.district, ''), 'city', NULL, 'state', nullif(x.state, ''),
+      'lat', x.lat, 'lon', x.lon, 'type', x.kind) ORDER BY x.rk, x.big DESC, x.pop DESC NULLS LAST, x.name)
+    FROM (SELECT a.*, CASE WHEN lower(a.name) = q THEN 0 WHEN lower(a.name) LIKE q || '%' THEN 1
+                           WHEN lower(a.name) LIKE '% ' || q || '%' THEN 2 ELSE 3 END AS rk,
+                 (a.kind IN ('PPLC', 'PPLA', 'PPLA2', 'PPLX')) AS big
+            FROM public.fleet_area a
+           WHERE lower(a.name) LIKE '%' || q || '%' OR lower(coalesce(a.alt, '')) LIKE '%' || q || '%'
+           ORDER BY rk, big DESC, a.pop DESC NULLS LAST LIMIT greatest(1, least(coalesce(p_limit, 6), 12))) x), '[]');
+END $$;
 
 -- "Call back at 6 pm": a reminder on the operator (and aircraft / lead). Shown on Home and in Fleet until ticked.
 CREATE OR REPLACE FUNCTION public.api_fleet_callback_add(p_operator uuid, p_at timestamptz, p_body text DEFAULT NULL, p_aircraft uuid DEFAULT NULL, p_lead uuid DEFAULT NULL) RETURNS bigint

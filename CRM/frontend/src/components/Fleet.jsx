@@ -5,10 +5,10 @@
 //   #/fleet/find?from&to&pax     Find aircraft (also opened from a Book My Charter lead)
 // Data: api_fleet_* (migration 156). Loaded once when opened (no polling, light on the free tiers). Live positions are
 // checked once a day at 05:30 IST and whenever someone presses Refresh.
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { rpc, run, useLoad, Spinner } from './adsKit';
 import { showToast } from '../utils/toast';
-import { fleetFn } from './fleet/parts';
+import { fleetFn, liveCheck } from './fleet/parts';
 import Icon from './icons';
 import { useRoute, navigate, setParams } from '../utils/route';
 import FleetMap from './fleet/FleetMap';
@@ -47,7 +47,7 @@ function hydrate(b) {
 export default function Fleet({ access }) {
   const route = useRoute();
   const [cached] = useState(readCache);
-  const [fresh, load, error] = useLoad(() => rpc('api_fleet_board').then((b) => { if (b) writeCache(b); return hydrate(b); }), [], { onFocus: false });
+  const [fresh, load, error, loading] = useLoad(() => rpc('api_fleet_board').then((b) => { if (b) writeCache(b); return hydrate(b); }), [], { onFocus: false });
   const board = fresh || cached;
   const [offerStart, setOfferStart] = useState(null);
   const [showOffers, setShowOffers] = useState(false);
@@ -74,6 +74,24 @@ export default function Fleet({ access }) {
   const [views, setViews] = useState(loadViews);
   const setF = (next) => { setFRaw(next); setLimit(PAGE); setPlace(null); if (next.q !== f.q) setQText(next.q || ''); };
   useEffect(() => { saveFilters(f); }, [f]);
+  // Every filter change re-reads the board from the database (free; at most once per 15 s), so the list is never an old copy.
+  // A new "near" place also checks live positions around it (1 call, once per 30 min per area).
+  const lastLoad = useRef(Date.now());
+  const freshen = () => { if (Date.now() - lastLoad.current > 15000) { lastLoad.current = Date.now(); load(); } };
+  const firstF = useRef(true);
+  useEffect(() => { if (firstF.current) { firstF.current = false; return; } freshen(); }, [f]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [nearLive, setNearLive] = useState(null);
+  useEffect(() => {
+    if (!f.near?.lat) { setNearLive(null); return undefined; }
+    let alive = true;
+    setNearLive('checking');
+    liveCheck(f.near.lat, f.near.lon).then((r) => {
+      if (!alive) return;
+      setNearLive(r?.skipped ? 'skipped' : 'done');
+      if (!r?.fresh && !r?.skipped) { lastLoad.current = Date.now(); load(); }
+    }, () => { if (alive) setNearLive('skipped'); });
+    return () => { alive = false; };
+  }, [f.near?.lat, f.near?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const t = setTimeout(() => { if (qText !== f.q) setFRaw((x) => ({ ...x, q: qText })); }, 180); return () => clearTimeout(t); }, [qText]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ops = useMemo(() => new Map((board?.operators || []).map((o) => [o.id, o])), [board]);
@@ -154,7 +172,7 @@ export default function Fleet({ access }) {
   const h = board?.health;
   const okMin = h?.last_ok_at ? (Date.now() - new Date(h.last_ok_at)) / 60000 : null;
   const healthy = h?.enabled && okMin != null && okMin < 26 * 60;
-  const healthText = !h ? '' : !h.enabled ? 'Auto check paused' : okMin == null ? 'Not checked yet: press Refresh' : `Checked ${ago(Math.floor(new Date(h.last_ok_at) / 1000))}`;
+  const healthText = !h ? '' : loading || nearLive === 'checking' ? 'Updating…' : !h.enabled ? 'Auto check paused' : okMin == null ? 'Not checked yet: press Refresh' : `Checked ${ago(Math.floor(new Date(h.last_ok_at) / 1000))}`;
   const alerts = board?.alerts || [];
 
   const kpis = [
@@ -329,9 +347,9 @@ export default function Fleet({ access }) {
         )}
         {findOpen && (
           <FindSheet initial={route.params || {}} now={now} onClose={() => { navigate('fleet', null, {}, { scroll: false }); loadCb(); }}
-            onOpen={(id, t) => navigate('fleet', null, { ac: id, lead: route.params?.lead, tf: t?.from, tt: t?.to }, { scroll: false })} onShowOnMap={setFocus} />
+            onOpen={(id, t) => navigate('fleet', null, { ac: id, lead: route.params?.lead, tf: t?.from, tt: t?.to }, { scroll: false })} onShowOnMap={setFocus} onRefreshed={() => { lastLoad.current = Date.now(); load(); }} />
         )}
-        {showFilters && <FilterSheet f={f} set={(n) => setF({ ...n, view: null })} counts={fc} total={rows.length} onClose={() => setShowFilters(false)} />}
+        {showFilters && <FilterSheet f={f} set={(n) => setF({ ...n, view: null })} counts={fc} total={rows.length} onClose={() => { setShowFilters(false); freshen(); }} />}
         {route.params?.op && !findOpen && <OperatorSheet key={route.params.op} id={route.params.op} now={now} onClose={() => setParams({ op: undefined })} onOpen={(id) => setParams({ op: undefined, ac: id })} />}
         {showOffers && <OffersSheet start={offerStart} onClose={() => { setShowOffers(false); setOfferStart(null); }} onOpen={(id) => { setShowOffers(false); open(id); }} />}
         {showSettings && <SettingsSheet health={board?.health} list={board?.list} canManage={!!access?.can_manage} isAdmin={!!access?.is_admin} onClose={() => setShowSettings(false)} onChanged={load}
