@@ -28,7 +28,7 @@ Low helicopters in the hills are often out of receiver range: that is what "Oper
 
 ## Setup (one time)
 1. SQL Editor: run `backend/migrations/156_fleet.sql`, then `156b_fleet_seed.sql`.
-2. Deploy: `npx -y supabase@latest functions deploy crm-fleet --use-api --remote=syytqcadmtgowckdnbqh --yes`
+2. Deploy (it checks the caller itself: cron token or a Fleet user): `npx -y supabase@latest functions deploy crm-fleet --no-verify-jwt --use-api --remote=syytqcadmtgowckdnbqh --yes`
 3. Admin opens Fleet > Settings > "Check all of India now" once, and grants staff in "Who can open Fleet".
 4. Optional: email adsb.lol that the CRM uses the API for a small internal desk tool (their docs ask production users to get in touch). A key from feeding a receiver goes in Settings.
 
