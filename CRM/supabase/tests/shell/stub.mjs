@@ -1,5 +1,6 @@
 // Tiny stand-in for the Supabase server, for the CRM shell tests. Modes are switched with GET /__mode?key=value.
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
 const mode = { health: 'ok', token: 'ok', leads: 'ok' };
 const calls = [];
 // ---- Google hub + Google My Business (139)
@@ -208,6 +209,23 @@ http.createServer((req, res) => {
     if (mode.token === 'bad') return send(res, 400, { error: 'invalid_grant', error_description: 'Refresh Token Not Found' });
     return send(res, 200, { access_token: jwt(), refresh_token: 'r2', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user: { id: 'u1', aud: 'authenticated', role: 'authenticated', email: 'a@b.c' } });
   }
+  // Fleet (156): with FLEET_PG=<database> the api_fleet_* calls run on a local Postgres that has 156 + seed applied (signed in as Admin)
+  if (process.env.FLEET_PG && u.pathname.startsWith('/rest/v1/rpc/api_fleet_')) {
+    let body = ''; req.on('data', (c) => { body += c; });
+    return req.on('end', () => {
+      const fn = u.pathname.split('/').pop(); const args = JSON.parse(body || '{}'); calls.push({ fn, args });
+      const lit = (v) => (v === null || v === undefined ? 'NULL' : Array.isArray(v) ? (v.length ? `ARRAY[${v.map((x) => `$q$${x}$q$`).join(',')}]::text[]` : 'NULL')
+        : typeof v === 'object' ? `$q$${JSON.stringify(v)}$q$::jsonb` : typeof v === 'number' || typeof v === 'boolean' ? String(v) : `$q$${v}$q$`);
+      const named = Object.entries(args).map(([k, v]) => `${k} => ${lit(v)}`).join(', ');
+      const sql = `SET ROLE authenticated; SELECT public.${fn}(${named}) FROM (SELECT set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-00000000000a', false)) _c;`;
+      try {
+        const out = execFileSync('psql', ['-h', '/tmp/pg', '-p', '5499', '-U', 'postgres', '-d', process.env.FLEET_PG, '-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1', '-c', sql], { encoding: 'utf8' });
+        const last = out.trim();
+        return send(res, 200, last === '' ? null : JSON.parse(last));
+      } catch (e) { return send(res, 400, { code: 'PT400', message: String(e.stderr || e.message).split('\n').find((l) => l.includes('ERROR'))?.replace(/^.*ERROR:\s*/, '') || 'error' }); }
+    });
+  }
+  if (u.pathname === '/functions/v1/crm-fleet') return send(res, 200, { seen: 41, matched: 7, calls: 10, error: null, seconds: 6 });
   if (u.pathname === '/rest/v1/rpc/slow') return setTimeout(() => send(res, 200, 1), 3000);
   if (u.pathname === '/rest/v1/rpc/api_ads_site_signals') {
     return send(res, 200, { configured: { gsc: true, ga4: true }, last: { ga_rows: 0, gsc_rows: 2400 }, pixel: { id: null, firing: false },

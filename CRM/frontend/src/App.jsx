@@ -53,6 +53,7 @@ const Ads = lazy(() => import('./components/Ads'));
 const AdsMeta = lazy(() => import('./components/AdsMeta'));
 const AdsLeads = lazy(() => import('./components/AdsLeads'));
 const WhatsApp = lazy(() => import('./components/WhatsApp'));
+const Fleet = lazy(() => import('./components/Fleet'));
 
 // Tabs the birthday popup is allowed to appear over: the landing tab plus the
 // two people-facing views. Anywhere else it would be an interruption.
@@ -166,6 +167,13 @@ export default function App() {
     return loadAccess('api_wa_access', employee, setWaAccess);
   }, [employee]);
   const canAccessWa = USE_SUPABASE && !!waAccess?.can_view;
+  // Fleet (Supabase backend only): Admin, plus people Admin grants in Fleet > Settings > Who can open Fleet.
+  const [fleetAccess, setFleetAccess] = useState(null);
+  useEffect(() => {
+    if (!employee || !USE_SUPABASE) { setFleetAccess(null); return undefined; }
+    return loadAccess('api_fleet_access', employee, setFleetAccess);
+  }, [employee]);
+  const canAccessFleet = USE_SUPABASE && !!fleetAccess?.can_view;
   // Chats waiting for a person: the WhatsApp badge in the navigation (once a minute, only while the CRM is on screen).
   const [waNeeds, setWaNeeds] = useState(0);
   useEffect(() => {
@@ -346,6 +354,7 @@ export default function App() {
     canGoogle && { id: 'content', label: 'Content', icon: 'image' },
     canAccessAds && { id: 'metaads', label: 'Meta Ads', icon: 'send' },
     canAccessWa && { id: 'whatsapp', label: 'WhatsApp', icon: 'chat' },
+    canAccessFleet && { id: 'fleet', label: 'Fleet', icon: 'plane' },
     USE_SUPABASE && department === 'Admin' && { id: 'connections', label: 'Connections & keys', icon: 'lock' },
     USE_SUPABASE && department === 'Admin' && { id: 'settings', label: 'Settings', icon: 'settings' },
     isEmployeeSession && { id: 'profile', label: 'My Profile', icon: 'profile' },
@@ -553,6 +562,7 @@ export default function App() {
           {activeTab === 'ads' && canAccessAds && <Ads access={adsAccess} />}
           {activeTab === 'metaads' && canAccessAds && <AdsMeta access={adsAccess} />}
           {activeTab === 'whatsapp' && canAccessWa && <WhatsApp access={waAccess} />}
+          {activeTab === 'fleet' && canAccessFleet && <Fleet access={fleetAccess} />}
           {activeTab === 'settings' && USE_SUPABASE && department === 'Admin' && <div className="space-y-4">{accountCard}<PhoneApp notifications={canAccessAmazon} /><BusinessEmail />
             <button type="button" onClick={() => navigate('connections')} className="glass-card tile-link w-full p-4 flex items-center justify-between gap-3 text-left">
               <span><span className="block font-semibold text-glass-primary">API keys, tokens and connections</span><span className="block text-sm text-glass-secondary">Now all in one place: Setup &gt; Connections &amp; keys</span></span>
@@ -574,7 +584,7 @@ export default function App() {
         {selectedLead && (() => {
           const i = leadQueue.findIndex((l) => l.id === selectedLead.id);
           const fresh = leads.find((l) => l.id === selectedLead.id) || selectedLead;
-          return <LeadDetail key={selectedLead.id} lead={fresh} onClose={() => setSelectedLead(null)} onContact={handleContact} onRefresh={syncNow}
+          return <LeadDetail key={selectedLead.id} lead={fresh} onClose={() => setSelectedLead(null)} onContact={handleContact} onRefresh={syncNow} canFleet={canAccessFleet}
             nextLead={i >= 0 ? leadQueue[i + 1] || null : null} onOpenLead={(l) => setSelectedLead(l)} />;
         })()}
         {showOutbox && <Outbox onClose={() => setShowOutbox(false)} />}

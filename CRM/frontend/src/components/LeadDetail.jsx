@@ -17,6 +17,8 @@ import { TEMP, temperature } from '../utils/leadPlan';
 import { Section, Timeline, historyOf, useWorkspace } from './leads/LeadPlanner';
 import LeadWork, { LeadWorkBar } from './leads/LeadWork';
 import './leads/leads.css';
+import { navigate } from '../utils/route';
+import { placeQuery, PREF_CLASS } from './fleet/kit';
 import { USE_SUPABASE } from '../backend/mode';
 
 const LeadWhatsApp = lazy(() => import('./whatsapp/LeadWhatsApp'));
@@ -31,7 +33,7 @@ function Pill({ children, fg = '#3C3C43', bg = 'rgba(118,118,128,0.12)', dot }) 
   );
 }
 
-export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLead, onOpenLead }) {
+export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLead, onOpenLead, canFleet }) {
   const isCharter = segmentOf(lead) === 'charter';
   const closure = CLOSURE[isCharter ? 'charter' : 'aviation'];
   const trip = lead.charter_details || {};
@@ -134,6 +136,12 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
                       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[14px]">
                         {tripRows.map(([k, v]) => <div key={k} className="contents"><dt className="text-glass-secondary">{k}</dt><dd className="text-glass-primary break-words">{v}</dd></div>)}
                       </dl>
+                      {canFleet && trip.from && (
+                        <button type="button" className="lp-btn w-full mt-3" style={{ color: '#08111E', background: 'linear-gradient(180deg, #F6E3A9, #E9C46A)', boxShadow: '0 6px 16px rgba(233,196,106,0.3)' }}
+                          onClick={() => { navigate('fleet', 'find', { from: placeQuery(trip.from), to: placeQuery(trip.to), pax: trip.passengers, cls: PREF_CLASS[trip.aircraftPreference], lead: lead.id }); onClose(); }}>
+                          <Icon name="plane" size={16} />Find aircraft for this trip
+                        </button>
+                      )}
                     </Section>
                   ) : null}
                   <Section icon="profile" title="About this lead" tone="#8E8E93">
