@@ -170,3 +170,27 @@ test("Budget split (129): split requests may go down to the split minimum, nothi
     { path: "object", send: { daily_budget: "4000" }, daily: 40 });
   assert.equal(actionPlan("budget", "adset", { daily: 40 }, now, "INR", actionFloor({ daily: 40 }, 100, 40), 50000).daily, 100);
 });
+
+test("158 campaign_budget action: campaign only, total within limits, spend limits in paise, skip when nothing to do", async () => {
+  const { limitSend, limitsKept } = await import("../../functions/_shared/meta_actions.ts");
+  const now = { status: "ACTIVE", effective_status: "ACTIVE", daily_budget: null, lifetime_budget: null, name: "c" };
+  const ok = actionPlan("campaign_budget", "campaign", { daily: 100, limits: [{ adset_id: "120250544355750016", max: 60 }] }, now, "INR", 100, 50000);
+  assert.deepEqual(ok.send, { daily_budget: "10000", bid_strategy: "LOWEST_COST_WITHOUT_CAP" });
+  assert.deepEqual(ok.limits, [{ adset_id: "120250544355750016", send: { daily_spend_cap: "6000" } }]);
+  assert.equal(ok.daily, 100);
+  assert.match(actionPlan("campaign_budget", "adset", { daily: 100 }, now, "INR", 100, 50000).error!, /Only a campaign/);
+  assert.match(actionPlan("campaign_budget", "campaign", { daily: 60 }, now, "INR", 100, 50000).error!, /between ₹100/);
+  assert.match(actionPlan("campaign_budget", "campaign", { daily: 100, limits: [{ adset_id: "123456", max: 160 }] }, now, "INR", 100, 50000).error!, /campaign budget ₹100/);
+  assert.match(actionPlan("campaign_budget", "campaign", { daily: 100, limits: [{ adset_id: "123456", max: 30, min: 40 }] }, now, "INR", 100, 50000).error!, /minimum is above/);
+  assert.match(actionPlan("campaign_budget", "campaign", { daily: 100, limits: [{ adset_id: "x" , max: 30 }] }, now, "INR", 100, 50000).error!, /Unknown ad set/);
+  const same = { ...now, daily_budget: 100 };
+  assert.equal(actionPlan("campaign_budget", "campaign", { daily: 100 }, same, "INR", 100, 50000).skip, "Campaign budget already ₹100");
+  const lim = actionPlan("campaign_budget", "campaign", { daily: 100, limits: [{ adset_id: "123456", min: 40 }] }, same, "INR", 100, 50000);
+  assert.deepEqual(lim.send, {}); assert.equal(lim.limits!.length, 1);
+  assert.equal(actionVerified("campaign_budget", { ...now, daily_budget: 100 }, 100), true);
+  assert.equal(actionVerified("campaign_budget", now, 100), false);
+  assert.deepEqual(limitSend({ adset_id: "123456", max: 0 }, 100, "INR"), { adset_id: "123456", send: { daily_spend_cap: "0" } });
+  assert.equal(limitsKept({ daily_spend_cap: "6000" }, { daily_spend_cap: "6000" }), true);
+  assert.equal(limitsKept({ daily_spend_cap: "0" }, {}), true);
+  assert.equal(limitsKept({ daily_min_spend_target: "4000" }, { daily_min_spend_target: "0" }), false);
+});

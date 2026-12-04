@@ -226,6 +226,9 @@ export function adsetParams(w: BuildWork, c: any, a: any, campaignId: string, t:
   if (c.budget_level !== "campaign") {
     out.daily_budget = String(minor(a.daily_budget, w.currency));
     out.bid_strategy = "LOWEST_COST_WITHOUT_CAP";
+  } else {   // migration 158: the plan's split of a campaign budget as this ad set's daily spend limits
+    if (Number(a.daily_spend_cap) > 0) out.daily_spend_cap = String(minor(Number(a.daily_spend_cap), w.currency));
+    if (Number(a.daily_min_spend) > 0) out.daily_min_spend_target = String(minor(Number(a.daily_min_spend), w.currency));
   }
   if (w.goal.start_date && w.goal.start_date > today) out.start_time = `${w.goal.start_date}T09:00:00+0530`;
   return out;

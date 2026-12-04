@@ -10,13 +10,16 @@ const fmt = (v) => (v === null || v === undefined ? '–' : Math.round(Number(v)
 const inr = (v) => (v === null || v === undefined ? '–' : `₹${Math.round(Number(v)).toLocaleString('en-IN')}`);
 const iso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const LEVELS = [['campaign', 'Campaigns'], ['adset', 'Ad sets'], ['ad', 'Ads']];
-const KIND = { pause: 'Pause', activate: 'Switch on', budget: 'Change budget', duplicate: 'Duplicate (paused)' };
+const KIND = { pause: 'Pause', activate: 'Switch on', budget: 'Change budget', duplicate: 'Duplicate (paused)', campaign_budget: 'Campaign budget' };
 const ST = { pending: ['Waiting for approval', C.amber], approved: ['Approved, running soon', C.blue], executing: ['Running', C.blue], done: ['Done', C.green],
   failed: ['Failed', C.red], rejected: ['Rejected', '#6B7280'], cancelled: ['Cancelled', '#6B7280'], stale: ['Changed meanwhile', C.amber], expired: ['Expired', '#6B7280'] };
 const METRIC = { spend: 'Spend (₹)', leads: 'Leads', cpl: 'Cost per lead (₹)', cpql: 'Cost per qualified lead (₹)', qualified: 'Qualified leads', ctr: 'CTR (%)', frequency: 'Frequency', cpm: 'CPM (₹)' };
 const ACTION = { pause: 'Pause it', budget_up: 'Raise budget by', budget_down: 'Cut budget by', notify: 'Only warn me' };
 const TMETRIC = { cost_per_lead: 'Cost per lead', cost_per_qualified: 'Cost per qualified lead', qualified_rate: 'Qualified rate', ctr: 'CTR' };
-const describe = (a) => a.kind === 'budget' ? (a.params?.daily ? `Daily budget → ₹${fmt(a.params.daily)}` : `Daily budget ${a.params?.pct > 0 ? '+' : ''}${a.params?.pct}%`) : KIND[a.kind];
+const limitText = (l) => [l.max != null ? `max ₹${fmt(l.max)}` : '', l.min != null ? `min ₹${fmt(l.min)}` : ''].filter(Boolean).join(', ');
+const describe = (a) => a.kind === 'campaign_budget'
+  ? `Campaign budget ₹${fmt(a.params?.daily)}/day${(a.params?.limits ?? []).length ? ` · ${a.params.limits.map((l) => `${l.name || 'ad set'} ${limitText(l)}`).join(' · ')}` : ''}`
+  : a.kind === 'budget' ? (a.params?.daily ? `Daily budget → ₹${fmt(a.params.daily)}` : `Daily budget ${a.params?.pct > 0 ? '+' : ''}${a.params?.pct}%`) : KIND[a.kind];
 
 function Queue({ data, reload, edge }) {
   if (!data) return null;

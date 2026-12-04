@@ -49,7 +49,7 @@ import * as webpush from "jsr:@negrel/webpush@0.5.0";
 import { alertText, type DueAlert } from "../_shared/lead_alerts.ts";
 import { BREAKDOWNS as REPORT_BREAKDOWNS, cacheHours, cacheKey, cleanParams, insightsQuery, parseRow, previousPeriod, ReportError } from "../_shared/meta_report.ts";
 import { healthWarnings } from "../_shared/meta_health.ts";
-import { actionFloor, FIELDS as ACTION_FIELDS, live as liveObj, plan as actionPlan, studyParams, verified as actionVerified } from "../_shared/meta_actions.ts";
+import { actionFloor, FIELDS as ACTION_FIELDS, limitsKept, live as liveObj, plan as actionPlan, studyParams, verified as actionVerified } from "../_shared/meta_actions.ts";
 import { audienceError, engagementRule, lookalikeParams, PREFIX, replaceBatches, seedReady, sizeOf } from "../_shared/meta_audience.ts";
 import { GA_REPORTS, gaBody, googleToken, gscBody, gscSite, parseGa, parseGsc, siteError, windows, type SiteRow } from "../_shared/site_signals.ts";
 import { adParams, adsetParams, bestMatch, campaignParams, countryCode, createLeadForm, creativeParams, geoQueries, imageKind, MAX_IMAGE_B64,
@@ -585,6 +585,14 @@ async function metaBuild(s: Record<string, string>, strategyId: number, t0: numb
           // household income: only the options Meta offered this account (saved by the targeting check)
           const offered = ((w as any).targeting_support?.income?.options ?? []) as { id: string; name: string; type: string }[];
           const income = ((a.audience?.income ?? []) as string[]).map((k) => offered.find((o) => o.id === String(k))).filter(Boolean) as { id: string; name: string; type: string }[];
+          if (a._c.budget_level === "campaign") {   // migration 158: an ad set without its own budget needs the campaign to hold one
+            const cb = await meta.read(ids[`campaign:${a._c.key}`], { fields: "daily_budget,lifetime_budget" });
+            if (!(Number(cb?.daily_budget) > 0) && !(Number(cb?.lifetime_budget) > 0)) {
+              waiting++;
+              await save(st.key, { status: "waiting", note: "Needs the campaign budget first: approve the Campaign budget request (Meta Ads > Settings > Rules), then press Create in Meta again" });
+              continue;
+            }
+          }
           const mk = (ints: { id: string; name: string }[]) => meta.create(`${act}/adsets`, adsetParams(w, a._c, a, ids[`campaign:${a._c.key}`], targeting(a, geo, ints, { map: (w as any).audiences ?? {}, defaults: (w as any).default_excludes ?? [] }, income), today));
           try { id = await mk(interests); }
           catch (e) {   // a retired interest: use Meta's own replacement and try once more
@@ -1075,10 +1083,19 @@ async function metaActions(s: Record<string, string>, t0: number) {
           const copy = b?.copied_adset_id ?? b?.copied_campaign_id ?? b?.copied_ad_id ?? b?.id ?? null;
           await finish("done", before, { copy_id: copy ? String(copy) : null, objects: Array.isArray(b?.ad_object_ids) ? b.ad_object_ids.length : null }, null); done++;
         } else {
-          await m.post(a.object_id, pl.send!);
-          const after = liveObj(await m.read(a.object_id, { fields: ACTION_FIELDS[a.level] }), w.currency);
-          const ok = actionVerified(a.kind, after, pl.daily);
-          await finish(ok ? "done" : "failed", before, after, ok ? null : "Meta accepted the change but reads back differently; check Ads Manager"); ok ? done++ : failed++;
+          if (pl.send && Object.keys(pl.send).length) await m.post(a.object_id, pl.send);
+          const after: any = liveObj(await m.read(a.object_id, { fields: ACTION_FIELDS[a.level] }), w.currency);
+          let ok = actionVerified(a.kind, after, pl.daily), why = "Meta accepted the change but reads back differently; check Ads Manager";
+          if (ok && pl.limits?.length) {   // ad-set spend limits only after the campaign budget is in place
+            after.limits = [];
+            for (const l of pl.limits) {
+              await m.post(l.adset_id, l.send);
+              const back = await m.read(l.adset_id, { fields: "daily_spend_cap,daily_min_spend_target" });
+              after.limits.push({ adset_id: l.adset_id, daily_spend_cap: back?.daily_spend_cap ?? null, daily_min_spend_target: back?.daily_min_spend_target ?? null });
+              if (!limitsKept(l.send, back)) { ok = false; why = `The campaign budget is set, but Meta reads back different spend limits for ad set ${l.adset_id}; check Ads Manager`; }
+            }
+          }
+          await finish(ok ? "done" : "failed", before, after, ok ? null : why); ok ? done++ : failed++;
         }
       } catch (e) {
         await finish("failed", before, null, scrubSecrets((e as Error).message, s).slice(0, 400)); failed++;

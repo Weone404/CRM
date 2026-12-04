@@ -280,3 +280,14 @@ test("Build (121): a retired interest is swapped for Meta's replacement; other e
   assert.deepEqual(swapDeprecated(msg, ints), [{ id: "6002963523717", name: "Aviation" }, { id: "9", name: "Pilot" }]);
   assert.equal(swapDeprecated("OAuthException 100: Invalid parameter", ints), null);
 });
+
+test("158 campaign budget: ad sets under a campaign budget carry the plan's spend limits in paise, never a budget", () => {
+  const a = { ...plan.campaigns[1].adsets[0], daily_spend_cap: 60, daily_min_spend: 40 };
+  const p = adsetParams(work(), plan.campaigns[1], a, "121", {}, "2026-12-05");
+  assert.equal(p.daily_budget, undefined); assert.equal(p.bid_strategy, undefined);
+  assert.equal(p.daily_spend_cap, "6000"); assert.equal(p.daily_min_spend_target, "4000");
+  const q = adsetParams(work(), plan.campaigns[1], plan.campaigns[1].adsets[0], "121", {}, "2026-12-05");
+  assert.equal(q.daily_spend_cap, undefined); assert.equal(q.daily_min_spend_target, undefined);
+  const r = adsetParams(work(), plan.campaigns[0], { ...plan.campaigns[0].adsets[0], daily_spend_cap: 60 }, "120", {}, "2026-11-17");
+  assert.equal(r.daily_spend_cap, undefined);   // ad-set budget campaigns ignore spend limits
+});
