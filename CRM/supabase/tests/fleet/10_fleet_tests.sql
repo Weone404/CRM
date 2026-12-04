@@ -82,11 +82,11 @@ SELECT pg_temp.ok((SELECT (p ->> 'due')::boolean AND jsonb_array_length(p -> 'ci
 SELECT pg_temp.ok((SELECT public.svc_fleet_plan(true) ->> 'reason') = 'sweep running', 'F32 plan: a second sweep waits for the running one');
 UPDATE public.fleet_settings SET calls_today = daily_calls - 5, calls_day = (now() AT TIME ZONE 'Asia/Kolkata')::date, sweep_pending_since = NULL;
 SELECT pg_temp.ok(public.svc_fleet_plan(true) ->> 'reason' = 'daily budget used', 'F33 plan: stops when the daily call budget is used');
-UPDATE public.fleet_settings SET calls_today = 0, last_sweep_at = now() - interval '3 hours';
-SELECT pg_temp.ok(public.svc_fleet_plan(false) ->> 'reason' = 'already checked today' AND (public.svc_fleet_plan(true) ->> 'due')::boolean,
-  'F33b morning job runs once a day; Refresh still works');
-UPDATE public.fleet_settings SET sweep_pending_since = NULL, last_sweep_at = now() - interval '21 hours';
-SELECT pg_temp.ok((public.svc_fleet_plan(false) ->> 'due')::boolean, 'F33c morning job runs when the last check is older than 20 h');
+UPDATE public.fleet_settings SET calls_today = 0, last_sweep_at = now() - interval '1 hour';
+SELECT pg_temp.ok(public.svc_fleet_plan(false) ->> 'reason' = 'checked in the last 2 hours' AND (public.svc_fleet_plan(true) ->> 'due')::boolean,
+  'F33b morning job skips only right after a check; Refresh still works');
+UPDATE public.fleet_settings SET sweep_pending_since = NULL, last_sweep_at = now() - interval '17 hours';
+SELECT pg_temp.ok((public.svc_fleet_plan(false) ->> 'due')::boolean, 'F33c a Refresh in the afternoon does not cancel the next morning check');
 UPDATE public.fleet_settings SET calls_today = 0;
 
 -- parked at Delhi, then airborne, then lands at Mumbai
@@ -132,8 +132,24 @@ SET ROLE authenticated; SELECT pg_temp.as_('b');
 SELECT pg_temp.ok(EXISTS (SELECT 1 FROM jsonb_array_elements(public.api_fleet_board() -> 'alerts') x WHERE x ->> 'kind' = 'empty_leg' AND x -> 'd' ->> 'reg' = 'VT-DVV'),
   'F43 landing far from base raises a possible empty leg');
 SELECT pg_temp.ok(EXISTS (SELECT 1 FROM jsonb_array_elements(public.api_fleet_board() -> 'alerts') x WHERE x ->> 'kind' = 'aop'), 'F44 permits expiring within 120 days are flagged');
+RESET ROLE;
 
+-- one check a day: parked sightings on two days teach the base; an old "in the air" is not treated as live
+INSERT INTO public.fleet_sighting (aircraft_id, day, place_id)
+SELECT pg_temp.aid('VT-SNP'), current_date - d, (SELECT id FROM public.fleet_place WHERE code = 'VOHS') FROM generate_series(2, 3) d;
+SELECT public.svc_fleet_rebuild_homes();
+SELECT pg_temp.ok((SELECT p.code || '/' || a.home_source FROM public.fleet_aircraft a JOIN public.fleet_place p ON p.id = a.home_place_id WHERE a.reg = 'VT-SNP') = 'VOHS/learned',
+  'F45 base learned from days seen parked (daily check)');
+SELECT public.svc_fleet_ingest(jsonb_build_array(pg_temp.ac('VT-TBT', 22.6547, 88.4467, 'ground', 0, 5)), 1, true);
+SELECT pg_temp.ok(EXISTS (SELECT 1 FROM public.fleet_sighting WHERE aircraft_id = pg_temp.aid('VT-TBT')), 'F46 a parked sighting is recorded once per day');
+RESET ROLE;
 -- ---------------------------------------------------------------- matching
+UPDATE public.fleet_aircraft SET seen_at = now() - interval '5 hours' WHERE reg = 'VT-AYV';
+SELECT public.svc_fleet_ingest(jsonb_build_array(pg_temp.ac('VT-AYV', 19.3, 73.0, '20000', 400)), 1, true);
+UPDATE public.fleet_aircraft SET seen_at = now() - interval '5 hours' WHERE reg = 'VT-AYV';
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT pg_temp.ok((SELECT r ->> 'source' FROM jsonb_array_elements(public.api_fleet_match('Mumbai', NULL, 2, ARRAY['jet'], 30) -> 'results') r WHERE r ->> 'reg' = 'VT-AYV') = 'lost',
+  'F49 an "in the air" sighting hours old is shown as last seen, not live');
 SELECT pg_temp.ok((SELECT public.api_fleet_match('Mumbai', 'Delhi', 6, ARRAY['jet']) -> 'results' -> 0 ->> 'reg') = 'VT-CVV',
   'F50 match: the jet parked at Mumbai comes first for a Mumbai pickup');
 SELECT pg_temp.ok((SELECT bool_and(r ->> 'cls' = 'helicopter') FROM jsonb_array_elements(public.api_fleet_match('Dehradun', 'Kedarnath', 4, NULL, 20) -> 'results') r),

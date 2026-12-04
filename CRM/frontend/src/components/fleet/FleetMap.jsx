@@ -328,7 +328,7 @@ export default function FleetMap({ aircraft, now, selectedId, onSelect, onPlace,
       </div>
       <div className="fl-map-legend" aria-hidden="true">
         <span><i style={{ background: TONE.air }} />Flying</span><span><i style={{ background: TONE.ground }} />Parked</span>
-        <span><i style={{ background: TONE.lost }} />Out of coverage</span><span><i style={{ background: '#AEAEB2' }} />Base</span>
+        <span><i style={{ background: TONE.lost }} />Last seen flying</span><span><i style={{ background: '#AEAEB2' }} />Base</span>
         <span><i style={{ background: TONE.desk }} />Confirmed</span>
       </div>
     </div>

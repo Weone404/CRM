@@ -13,6 +13,8 @@ export const classLabel = (c) => (CLASSES.find((x) => x.id === c)?.one || (c ===
 export const TONE = { air: '#30D158', ground: '#64D2FF', lost: '#FFB340', unseen: '#8E8E93', desk: '#E9C46A', busy: '#FF6B6B' };
 
 export const isSpecial = (a) => !!a.sn || a.cls === 'balloon';
+// Positions are checked once a day (and on Refresh): "in the air" older than 30 min is a last sighting, not live.
+export const isLive = (a, now) => a.st === 'air' && a.seen && now - a.seen < 1800;
 
 // "12 min ago", "3 h ago", "2 Dec"
 export function ago(epoch, now = Date.now() / 1000) {
@@ -34,16 +36,17 @@ export function whereOf(a, now) {
   if (deskFresh && a.desk.st === 'maintenance') return { tone: TONE.busy, label: 'Maintenance', line: a.desk.pl ? shortPlaceName(a.desk.pl) : 'Operator confirmed', when: ago(a.desk.at, now), key: 'desk' };
   if (deskFresh && a.desk.st === 'busy') return { tone: TONE.busy, label: 'Busy', line: a.desk.pl ? shortPlaceName(a.desk.pl) : 'Operator confirmed', when: ago(a.desk.at, now), key: 'desk' };
   if (deskFresh && a.desk.pl) return { tone: TONE.desk, label: 'Confirmed', line: shortPlaceName(a.desk.pl), when: ago(a.desk.at, now), key: 'desk' };
+  if (a.st === 'air' && !isLive(a, now)) return { tone: TONE.lost, label: 'Last seen flying', line: `${a.alt ? `${Math.round(a.alt / 100) * 100} ft` : 'in the air'}`, when: ago(a.seen, now), key: 'lost' };
   if (a.st === 'air') return { tone: TONE.air, label: 'Flying', line: `${a.alt ? `${Math.round(a.alt / 100) * 100} ft` : ''}${a.gs ? ` · ${a.gs} kt` : ''}`.replace(/^ · /, '') || 'In the air', when: ago(a.seen, now), key: 'air' };
   if (a.st === 'ground') return { tone: TONE.ground, label: 'Parked', line: a.pl ? shortPlaceName(a.pl) : 'On the ground', when: ago(a.since || a.seen, now), key: 'ground' };
-  if (a.st === 'lost') return { tone: TONE.lost, label: 'Out of coverage', line: a.pl ? `near ${shortPlaceName(a.pl)}` : 'last seen in flight', when: ago(a.seen, now), key: 'lost' };
+  if (a.st === 'lost') return { tone: TONE.lost, label: 'Last seen flying', line: a.pl ? `near ${shortPlaceName(a.pl)}` : 'last seen in flight', when: ago(a.seen, now), key: 'lost' };
   return { tone: TONE.unseen, label: 'Not seen yet', line: a.home ? `base ${shortPlaceName(a.home)}` : 'no position yet', when: '', key: 'unseen' };
 }
 
 // Where to draw it: live position, parked airport, desk place, or its base (faint).
 export function mapPos(a, now) {
   if (a.desk?.pl && a.desk.at && now - a.desk.at < 48 * 3600) return { lat: a.desk.pl.lat, lon: a.desk.pl.lon, alt: 0, place: a.desk.pl.c, kind: 'desk' };
-  if (a.st === 'air' && a.lat != null) return { lat: a.lat, lon: a.lon, alt: a.alt || 0, kind: 'air' };
+  if (a.st === 'air' && a.lat != null) return isLive(a, now) ? { lat: a.lat, lon: a.lon, alt: a.alt || 0, kind: 'air' } : { lat: a.lat, lon: a.lon, alt: 0, kind: 'lost' };
   if (a.st === 'ground') return a.pl ? { lat: a.pl.lat, lon: a.pl.lon, alt: 0, place: a.pl.c, kind: 'ground' } : (a.lat != null ? { lat: a.lat, lon: a.lon, alt: 0, kind: 'ground' } : null);
   if (a.st === 'lost' && a.lat != null) return { lat: a.lat, lon: a.lon, alt: 0, kind: 'lost' };
   if (a.home) return { lat: a.home.lat, lon: a.home.lon, alt: 0, place: a.home.c, kind: 'base' };
