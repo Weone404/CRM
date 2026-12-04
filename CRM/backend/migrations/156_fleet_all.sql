@@ -165,8 +165,17 @@ CREATE TABLE IF NOT EXISTS public.fleet_metar (icao text PRIMARY KEY, data jsonb
 CREATE TABLE IF NOT EXISTS public.fleet_area (
   id int PRIMARY KEY, name text NOT NULL, alt text, district text, state text, kind text, pop int,
   lat double precision NOT NULL, lon double precision NOT NULL);
-CREATE INDEX IF NOT EXISTS fleet_area_name_idx ON public.fleet_area USING gin (lower(name) extensions.gin_trgm_ops);
-CREATE INDEX IF NOT EXISTS fleet_area_alt_idx ON public.fleet_area USING gin (lower(coalesce(alt, '')) extensions.gin_trgm_ops);
+-- GeoNames writes Indian names with accents and joined words ("Kamlānagar", "Kedārnāth"); people type "kamla nagar".
+-- Search keys: accents folded (IAST letters), lower case, letters and digits only. Filled by the database, also on CSV import.
+CREATE OR REPLACE FUNCTION public.fleet_fold(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = '' AS $f$
+  SELECT translate(t, 'āīūēōṛṝṅñṭḍṇśṣḥṃĀĪŪĒŌṚṄÑṬḌṆŚṢḤṂ', 'aiueorrnntdnsshmAIUEORNNTDNSSHM')
+$f$;
+ALTER TABLE public.fleet_area ADD COLUMN IF NOT EXISTS k text GENERATED ALWAYS AS (regexp_replace(lower(public.fleet_fold(name)), '[^a-z0-9]', '', 'g')) STORED;
+ALTER TABLE public.fleet_area ADD COLUMN IF NOT EXISTS kalt text GENERATED ALWAYS AS (regexp_replace(lower(public.fleet_fold(coalesce(alt, ''))), '[^a-z0-9,]', '', 'g')) STORED;
+DROP INDEX IF EXISTS public.fleet_area_name_idx;
+DROP INDEX IF EXISTS public.fleet_area_alt_idx;
+CREATE INDEX IF NOT EXISTS fleet_area_k_idx ON public.fleet_area USING gin (k extensions.gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS fleet_area_kalt_idx ON public.fleet_area USING gin (kalt extensions.gin_trgm_ops);
 DROP TABLE IF EXISTS public.fleet_geo;                  -- earlier try (Photon refuses the Edge network)
 DROP FUNCTION IF EXISTS public.svc_fleet_geo_get(text);
 DROP FUNCTION IF EXISTS public.svc_fleet_geo_put(text, jsonb);
@@ -1117,20 +1126,20 @@ BEGIN
      ORDER BY crm_private.fleet_km(p_lat, p_lon, p.lat, p.lon) LIMIT 1));
 END $$;
 
--- Areas and towns by name: starts-with first, then word-start ("nagar" finds Kamla Nagar), then the alternate names; bigger places first.
+-- Areas and towns by name, accents and spaces ignored ("kamla nagar" finds Kamlānagar): exact, then starts-with, then inside,
+-- then the alternate names; district seats and city sections first, then bigger places. Abandoned / historical places hidden.
 CREATE OR REPLACE FUNCTION public.api_fleet_area_search(p_q text, p_limit int DEFAULT 6) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
-DECLARE q text := lower(regexp_replace(btrim(coalesce(p_q, '')), '\s+', ' ', 'g'));
+DECLARE q text := regexp_replace(lower(public.fleet_fold(coalesce(p_q, ''))), '[^a-z0-9]', '', 'g');
 BEGIN
   PERFORM crm_private.fleet_require();
   IF length(q) < 3 THEN RETURN '[]'; END IF;
-  RETURN coalesce((SELECT jsonb_agg(jsonb_build_object('name', x.name, 'area', nullif(x.district, ''), 'city', NULL, 'state', nullif(x.state, ''),
-      'lat', x.lat, 'lon', x.lon, 'type', x.kind) ORDER BY x.rk, x.big DESC, x.pop DESC NULLS LAST, x.name)
-    FROM (SELECT a.*, CASE WHEN lower(a.name) = q THEN 0 WHEN lower(a.name) LIKE q || '%' THEN 1
-                           WHEN lower(a.name) LIKE '% ' || q || '%' THEN 2 ELSE 3 END AS rk,
+  RETURN coalesce((SELECT jsonb_agg(jsonb_build_object('name', public.fleet_fold(x.name), 'area', nullif(public.fleet_fold(x.district), ''), 'city', NULL,
+      'state', nullif(x.state, ''), 'lat', x.lat, 'lon', x.lon, 'type', x.kind) ORDER BY x.rk, x.big DESC, x.pop DESC NULLS LAST, x.name)
+    FROM (SELECT a.*, CASE WHEN a.k = q THEN 0 WHEN a.k LIKE q || '%' THEN 1 WHEN a.k LIKE '%' || q || '%' THEN 2 ELSE 3 END AS rk,
                  (a.kind IN ('PPLC', 'PPLA', 'PPLA2', 'PPLX')) AS big
             FROM public.fleet_area a
-           WHERE lower(a.name) LIKE '%' || q || '%' OR lower(coalesce(a.alt, '')) LIKE '%' || q || '%'
+           WHERE (a.k LIKE '%' || q || '%' OR a.kalt LIKE '%' || q || '%') AND coalesce(a.kind, '') NOT IN ('PPLQ', 'PPLH', 'PPLW')
            ORDER BY rk, big DESC, a.pop DESC NULLS LAST LIMIT greatest(1, least(coalesce(p_limit, 6), 12))) x), '[]');
 END $$;
 
@@ -1209,6 +1218,7 @@ BEGIN
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f);
   END LOOP;
+  REVOKE ALL ON FUNCTION public.fleet_fold(text) FROM PUBLIC, anon, authenticated;
   REVOKE ALL ON FUNCTION public.api_public_empty_legs() FROM PUBLIC;
   GRANT EXECUTE ON FUNCTION public.api_public_empty_legs() TO anon, authenticated;
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
