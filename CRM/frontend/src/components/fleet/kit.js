@@ -28,7 +28,7 @@ export function ago(epoch, now = Date.now() / 1000) {
 }
 
 export const placeName = (p) => (p ? (p.city && !p.n.toLowerCase().includes(p.city.toLowerCase()) ? `${p.city} · ${p.n}` : p.n) : '');
-export const shortPlaceName = (p) => (p ? p.city || p.n : '');
+export const shortPlaceName = (p) => (p ? String(p.city || p.n).replace(/\s*\(.*?\)\s*/g, ' ').trim() : '');
 
 // The one-line answer to "where is it?" plus the colour and a freshness word.
 export function whereOf(a, now) {

@@ -10,6 +10,17 @@ The charter desk's private view of India's non-scheduled fleet. Internal only: n
 - **Find aircraft** (also the gold button on every Book My Charter lead): pickup, destination, passengers, type → ranked list with distance, rough time to reach the pickup, runway / helipad fit.
 - **Alerts**: possible empty legs (landed > 150 km from its learned base in the last 18 h), operator permits expiring within 120 days.
 
+## Finding aircraft fast
+- **Smart search**: “6 seats jet near Delhi”, “twin heli dehradun”, “heavy jets mumbai”, a registration or an operator. Understood while typing; Enter keeps it as filters.
+- **Filters** (one button; side panel on laptops, bottom sheet on phones), every option with its count:
+  - Location: Region > City (metros grouped: Delhi NCR, Mumbai, …) > Area (the airfield), meaning *Now (best known)*, *Usual base* or *Operator office*
+  - Near a place: any city/airport/helipad + 100/300/500/1000 km (gold ring on the map)
+  - Category > size: Jets (Light, Midsize, Super-mid, Heavy, VIP airliner), Helicopters (Single, Twin), Turboprop, Piston, cargo & special
+  - Seats 1–4 / 5–8 / 9–13 / 14+, status, seen today / this week, confirmed / said available, partners only, permit valid
+  - Sort: best first, nearest, last seen, most seats, partners first, most wins
+- **Saved views**: Ready near Delhi, Char Dham helicopters, Heavy jets, Twin-engine helicopters, Empty legs, Flying now, plus your own (+ Save view).
+- Active filters show as removable chips; the map, list, counts and views always use the same filters; the last filters are remembered on that device.
+
 ## Where the data comes from
 | Data | Source | Notes |
 | --- | --- | --- |

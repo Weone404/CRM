@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS public.fleet_place (
   approx boolean NOT NULL DEFAULT false,                -- position not from a published source: the desk can correct it
   edited boolean NOT NULL DEFAULT false, source text,
   created_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE public.fleet_place ADD COLUMN IF NOT EXISTS state text;      -- ISO 3166-2 (IN-DL, IN-MM, ...) for the Region filter
 CREATE INDEX IF NOT EXISTS fleet_place_latlon_idx ON public.fleet_place (lat, lon);
 CREATE INDEX IF NOT EXISTS fleet_place_search_idx ON public.fleet_place USING gin ((lower(name || ' ' || coalesce(city, '') || ' ' || code || ' ' || coalesce(iata, ''))) extensions.gin_trgm_ops);
 
@@ -195,7 +196,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
       WHEN 'ahmedabad' THEN 'VAAH' WHEN 'gandhinagar' THEN 'VAAH' WHEN 'jaipur' THEN 'VIJP' WHEN 'surat' THEN 'VASU'
       WHEN 'kochi' THEN 'VOCI' WHEN 'thrissur' THEN 'VOCI' WHEN 'coimbatore' THEN 'VOCB' WHEN 'lucknow' THEN 'VILK'
       WHEN 'kanpur' THEN 'VIKA' WHEN 'chandigarh' THEN 'VICG' WHEN 'ludhiana' THEN 'VILD' WHEN 'jalandhar' THEN 'VIAX'
-      WHEN 'jodhpur' THEN 'VIJO' WHEN 'jamnagar' THEN 'VAJM' WHEN 'hubballi' THEN 'VOHB' WHEN 'bhubaneswar' THEN 'VEBS'
+      WHEN 'jodhpur' THEN 'VIJO' WHEN 'jamnagar' THEN 'VAJM' WHEN 'hubballi' THEN 'VOHB' WHEN 'bhubaneswar' THEN 'VEBS' WHEN 'angul' THEN 'VEBS'
       WHEN 'kolhapur' THEN 'VAKP' WHEN 'jaysingpur' THEN 'VAKP' WHEN 'thiruvananthapuram' THEN 'VOTV' WHEN 'dehradun' THEN 'VIDN'
       WHEN 'pauri' THEN 'VIDN' WHEN 'tiruppur' THEN 'VOCB' ELSE NULL END AS code)
   SELECT p.id FROM public.fleet_place p, c WHERE p.code = c.code
@@ -427,10 +428,12 @@ BEGIN
       FROM public.fleet_aircraft a
       LEFT JOIN public.fleet_place p ON p.id = a.place_id
       LEFT JOIN public.fleet_place h ON h.id = a.home_place_id), '[]'),
-    'places', coalesce((SELECT jsonb_object_agg(x.code, jsonb_strip_nulls(jsonb_build_object('n', x.name, 'city', x.city, 'lat', round(x.lat::numeric, 4), 'lon', round(x.lon::numeric, 4), 'k', x.kind)))
-      FROM public.fleet_place x WHERE x.id IN (SELECT place_id FROM public.fleet_aircraft UNION SELECT home_place_id FROM public.fleet_aircraft UNION SELECT desk_place_id FROM public.fleet_aircraft)), '{}'),
+    'places', coalesce((SELECT jsonb_object_agg(x.code, jsonb_strip_nulls(jsonb_build_object('n', x.name, 'city', x.city, 'lat', round(x.lat::numeric, 4), 'lon', round(x.lon::numeric, 4), 'k', x.kind, 'st', x.state)))
+      FROM public.fleet_place x WHERE x.id IN (SELECT place_id FROM public.fleet_aircraft UNION SELECT home_place_id FROM public.fleet_aircraft UNION SELECT desk_place_id FROM public.fleet_aircraft
+                                            UNION SELECT crm_private.fleet_city_place(city) FROM public.fleet_operator)), '{}'),
     'operators', coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
         'id', o.id, 'name', o.name, 'city', o.city, 'partner', CASE WHEN o.partner THEN true END,
+        'base', (SELECT p.code FROM public.fleet_place p WHERE p.id = crm_private.fleet_city_place(o.city)),
         'won', nullif((SELECT count(*) FROM public.fleet_note n WHERE n.operator_id = o.id AND n.kind = 'won'), 0))) ORDER BY o.name)
       FROM public.fleet_operator o), '[]'),
     'health', jsonb_build_object('enabled', s.enabled, 'last_sweep_at', s.last_sweep_at, 'last_ok_at', s.last_ok_at,
