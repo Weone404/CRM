@@ -1,5 +1,5 @@
-// CRM > Fleet live positions (migration 156). POST with x-cron-token from pg_cron every 10 minutes, or with the user's sign-in:
-//   {job: "sweep"}                   all coverage circles (cron: only when svc_fleet_plan says one is due; a person: now, within budget)
+// CRM > Fleet live positions (migration 156). POST with x-cron-token from pg_cron once a day (05:30 IST), or with the user's sign-in (Refresh button):
+//   {job: "sweep"}                   all coverage circles (cron: skipped if a check ran in the last 20 h; Refresh: now, within budget)
 //   {job: "area", lat, lon}          one circle of 250 nm around a pickup point ("check this area now")
 // Source: adsb.lol /v2/point (free, ODbL, keyless limit 500 calls a day per IP). Only VT- aircraft are passed on to the database.
 // The source address is a setting, so the office receiver or a proxy with the same /v2 API can replace it without a code change.

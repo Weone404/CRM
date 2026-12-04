@@ -21,15 +21,16 @@ The charter desk's private view of India's non-scheduled fleet. Internal only: n
 Low helicopters in the hills are often out of receiver range: that is what "Operator confirmed" is for.
 
 ## How it runs
-- `pg_cron` `crm-fleet-sweep` every 10 min → Edge Function `crm-fleet` → `svc_fleet_plan` decides if a sweep is due (active hours, every N minutes, daily call budget) → adsb.lol → `svc_fleet_ingest` (VT- only).
+- One `pg_cron` job, `crm-fleet-sweep`, once a day at 05:30 IST → Edge Function `crm-fleet` → adsb.lol (10 calls) → `svc_fleet_ingest` (VT- only). The **Refresh** button on the Fleet page runs the same check on demand. The browser does not poll: the page loads once when opened.
+- Free-tier footprint: 1 Edge Function call + 1 cron run a day (plus each Refresh), ~10 small database writes per check, no background traffic.
 - Takeoff/landing become rows in `fleet_flight`; an aircraft that goes quiet near an airport has landed there, elsewhere it is "out of coverage" (`svc_fleet_settle`).
-- `crm-fleet-homes` nightly 02:30 IST: usual base = where it spent most nights (≥ 8 h stays, 120 days). Until learned: main airport of the operator's city.
-- Defaults: 05:30–23:30 IST, every 30 min, 400 calls/day. Change in Fleet > Settings.
+- After each full check: usual base = where it spent most nights (≥ 8 h stays, 120 days). Until learned: main airport of the operator's city.
+- Default cap: 100 calls a day (morning check + 9 Refresh presses). Change in Fleet > Settings.
 
 ## Setup (one time)
 1. SQL Editor: run `backend/migrations/156_fleet.sql`, then `156b_fleet_seed.sql`.
 2. Deploy (it checks the caller itself: cron token or a Fleet user): `npx -y supabase@latest functions deploy crm-fleet --no-verify-jwt --use-api --remote=syytqcadmtgowckdnbqh --yes`
-3. Admin opens Fleet > Settings > "Check all of India now" once, and grants staff in "Who can open Fleet".
+3. Admin opens Fleet and presses Refresh once, and grants staff in "Who can open Fleet".
 4. Optional: email adsb.lol that the CRM uses the API for a small internal desk tool (their docs ask production users to get in touch). A key from feeding a receiver goes in Settings.
 
 ## Monthly DGCA list update

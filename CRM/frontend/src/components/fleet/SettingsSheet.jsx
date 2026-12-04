@@ -2,9 +2,8 @@
 import { useState } from 'react';
 import { rpc, run, useLoad, Spinner } from '../adsKit';
 import { confirmDialog } from '../ui/dialogs';
-import Icon from '../icons';
 import { showToast } from '../../utils/toast';
-import { Sheet, CloseX, fleetFn } from './parts';
+import { Sheet, CloseX } from './parts';
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
 
@@ -13,16 +12,13 @@ export default function SettingsSheet({ health, list, canManage, isAdmin, onClos
   const [people, loadP] = useLoad(() => (isAdmin ? rpc('api_fleet_access_list') : Promise.resolve([])), [isAdmin]);
   const [f, setF] = useState(null);
   const [key, setKey] = useState('');
-  const [sweeping, setSweeping] = useState(false);
   const form = f || (s ? { enabled: s.enabled, sweep_minutes: s.sweep_minutes, active_from: s.active_from, active_to: s.active_to, daily_calls: s.daily_calls, source_url: s.source_url,
     jet: s.min_runway?.jet, turboprop: s.min_runway?.turboprop, piston: s.min_runway?.piston } : null);
   const set = (k, v) => setF({ ...form, [k]: v });
 
-  const save = () => run(rpc('api_fleet_settings_save', { p: { enabled: form.enabled, sweep_minutes: Number(form.sweep_minutes), active_from: form.active_from, active_to: form.active_to,
+  const save = () => run(rpc('api_fleet_settings_save', { p: { enabled: form.enabled,
     daily_calls: Number(form.daily_calls), source_url: form.source_url, min_runway: { jet: Number(form.jet), turboprop: Number(form.turboprop), piston: Number(form.piston) },
     ...(key ? { api_key: key } : {}) } }), 'Settings saved').then((r) => { if (r) { setF(null); setKey(''); loadS(); onChanged?.(); } });
-  const sweep = async () => { setSweeping(true); const r = await run(fleetFn({ job: 'sweep' })); setSweeping(false);
-    if (r) { showToast(r.skipped ? `Not run: ${r.skipped}` : `Checked ${r.calls} areas in ${r.seconds}s: ${r.matched} of our aircraft seen${r.error ? ` (${r.error})` : ''}`, r.skipped || r.error ? 'info' : 'success'); loadS(); onChanged?.(); } };
   const grant = (p, on, manage) => run(rpc('api_fleet_access_set', { p_employee: p.id, p_on: on, p_manage: manage }), on ? `${p.name} can open Fleet` : `${p.name} removed`).then((r) => r && loadP());
 
   // DGCA list update: JSON made by CRM/tools/fleet/dgca_list.py from the new PDF
@@ -63,22 +59,17 @@ export default function SettingsSheet({ health, list, canManage, isAdmin, onClos
           {list && <><dt className="text-[rgba(60,60,67,0.62)]">DGCA list</dt><dd>{new Date(list.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} · {list.operators} operators · {list.aircraft} aircraft</dd></>}
           {s?.counts && <><dt className="text-[rgba(60,60,67,0.62)]">Learned</dt><dd>{s.counts.seen_7d} seen this week · {s.counts.learned_base} bases learned · {s.counts.with_hex} transponders known</dd></>}
         </dl>
-        <button type="button" className="fl-btn mt-3" onClick={sweep} disabled={sweeping}>{sweeping ? <Spinner /> : <Icon name="refresh" size={15} />}Check all of India now</button>
-        <div className="text-[11.5px] mt-2 text-[rgba(60,60,67,0.5)]">One check = 10 areas of 250 nm (97% of India). Source: adsb.lol, free and open (ODbL); the free limit is about 500 calls a day, so the CRM keeps to the budget below.</div>
+        <div className="text-[11.5px] mt-2 text-[rgba(60,60,67,0.5)]">One check = 10 areas of 250 nm (97% of India). Source: adsb.lol, free and open (ODbL).</div>
       </div>
 
       {canManage && form && (
         <div className="fl-card grid gap-3">
           <h4>Schedule</h4>
-          <label className="flex items-center justify-between gap-3 text-[14px] font-semibold">Live tracking on
+          <div className="text-[13px] text-[rgba(60,60,67,0.75)]">Automatic check once a day at <b>5:30 am IST</b>, plus the <b>Refresh</b> button on the Fleet page. Each check = 10 calls. Nothing runs in the background while you browse.</div>
+          <label className="flex items-center justify-between gap-3 text-[14px] font-semibold">Daily automatic check
             <input type="checkbox" className="w-5 h-5" checked={!!form.enabled} onChange={(e) => set('enabled', e.target.checked)} /></label>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)]">Check every (min)<input className="fl-input mt-1" type="number" min={10} max={240} value={form.sweep_minutes} onChange={(e) => set('sweep_minutes', e.target.value)} /></label>
-            <label className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)]">Calls a day (max)<input className="fl-input mt-1" type="number" min={10} value={form.daily_calls} onChange={(e) => set('daily_calls', e.target.value)} /></label>
-            <label className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)]">From (IST)<input className="fl-input mt-1" type="time" value={form.active_from} onChange={(e) => set('active_from', e.target.value)} /></label>
-            <label className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)]">Until (IST)<input className="fl-input mt-1" type="time" value={form.active_to} onChange={(e) => set('active_to', e.target.value)} /></label>
-          </div>
-          <div className="text-[12px] text-[rgba(60,60,67,0.6)]">≈ {Math.floor(((parseInt(form.active_to, 10) * 60 + parseInt(form.active_to.slice(3), 10)) - (parseInt(form.active_from, 10) * 60 + parseInt(form.active_from.slice(3), 10))) / Math.max(10, form.sweep_minutes)) * (s?.circles || 10)} calls a day on this schedule.</div>
+          <label className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)]">Calls a day, at most (auto + Refresh)<input className="fl-input mt-1" type="number" min={10} max={450} value={form.daily_calls} onChange={(e) => set('daily_calls', e.target.value)} /></label>
+          <div className="text-[12px] text-[rgba(60,60,67,0.6)]">{Math.max(0, Math.floor((Number(form.daily_calls) - 10) / 10))} Refresh presses a day after the morning check. adsb.lol allows about 500 a day without a key.</div>
           <h4 className="mt-1">Shortest runway (ft) the desk accepts</h4>
           <div className="grid grid-cols-3 gap-2">
             {['jet', 'turboprop', 'piston'].map((k) => <label key={k} className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)] capitalize">{k}<input className="fl-input mt-1" type="number" value={form[k]} onChange={(e) => set(k, e.target.value)} /></label>)}

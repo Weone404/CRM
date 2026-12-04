@@ -82,6 +82,11 @@ SELECT pg_temp.ok((SELECT (p ->> 'due')::boolean AND jsonb_array_length(p -> 'ci
 SELECT pg_temp.ok((SELECT public.svc_fleet_plan(true) ->> 'reason') = 'sweep running', 'F32 plan: a second sweep waits for the running one');
 UPDATE public.fleet_settings SET calls_today = daily_calls - 5, calls_day = (now() AT TIME ZONE 'Asia/Kolkata')::date, sweep_pending_since = NULL;
 SELECT pg_temp.ok(public.svc_fleet_plan(true) ->> 'reason' = 'daily budget used', 'F33 plan: stops when the daily call budget is used');
+UPDATE public.fleet_settings SET calls_today = 0, last_sweep_at = now() - interval '3 hours';
+SELECT pg_temp.ok(public.svc_fleet_plan(false) ->> 'reason' = 'already checked today' AND (public.svc_fleet_plan(true) ->> 'due')::boolean,
+  'F33b morning job runs once a day; Refresh still works');
+UPDATE public.fleet_settings SET sweep_pending_since = NULL, last_sweep_at = now() - interval '21 hours';
+SELECT pg_temp.ok((public.svc_fleet_plan(false) ->> 'due')::boolean, 'F33c morning job runs when the last check is older than 20 h');
 UPDATE public.fleet_settings SET calls_today = 0;
 
 -- parked at Delhi, then airborne, then lands at Mumbai

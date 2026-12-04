@@ -3,9 +3,12 @@
 //   #/fleet                      map + list
 //   #/fleet?ac=<id>              one aircraft open
 //   #/fleet/find?from&to&pax     Find aircraft (also opened from a Book My Charter lead)
-// Data: api_fleet_* (migration 156). Refreshes every minute while on screen; keeps the last good data if a refresh fails.
+// Data: api_fleet_* (migration 156). Loaded once when opened (no polling, light on the free tiers). Live positions are
+// checked once a day at 05:30 IST and whenever someone presses Refresh.
 import { lazy, Suspense, useMemo, useState } from 'react';
-import { rpc, useLoad } from './adsKit';
+import { rpc, run, useLoad, Spinner } from './adsKit';
+import { showToast } from '../utils/toast';
+import { fleetFn } from './fleet/parts';
 import Icon from './icons';
 import { useRoute, navigate, setParams } from '../utils/route';
 import FleetMap from './fleet/FleetMap';
@@ -32,7 +35,16 @@ function hydrate(b) {
 
 export default function Fleet({ access }) {
   const route = useRoute();
-  const [board, load, error] = useLoad(() => rpc('api_fleet_board').then(hydrate), [], { refreshMs: 60000 });
+  const [board, load, error] = useLoad(() => rpc('api_fleet_board').then(hydrate), [], { onFocus: false });
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    const r = await run(fleetFn({ job: 'sweep' }));
+    setRefreshing(false);
+    if (r?.skipped) showToast(r.skipped === 'daily budget used' ? 'Today’s refresh limit is used up. It resets at midnight.' : `Not refreshed: ${r.skipped}`, 'info');
+    else if (r) showToast(`Refreshed: ${r.matched ?? 0} of our aircraft seen now${r.error ? ` (${r.error})` : ''}`, r.error ? 'info' : 'success');
+    load();
+  };
   const now = board?.now || Math.floor(Date.now() / 1000);
   const [view, setView] = useState('map');                  // phones: map | list
   const [q, setQ] = useState('');
@@ -85,8 +97,8 @@ export default function Fleet({ access }) {
 
   const h = board?.health;
   const okMin = h?.last_ok_at ? (Date.now() - new Date(h.last_ok_at)) / 60000 : null;
-  const healthy = h?.enabled && okMin != null && okMin < Math.max(90, (h.sweep_minutes || 30) * 3);
-  const healthText = !h ? '' : !h.enabled ? 'Live data paused' : okMin == null ? 'Waiting for first live check' : healthy ? `Live · checked ${ago(Math.floor(new Date(h.last_sweep_at) / 1000))}` : `Live data delayed · last good ${ago(Math.floor(new Date(h.last_ok_at) / 1000))}`;
+  const healthy = h?.enabled && okMin != null && okMin < 26 * 60;
+  const healthText = !h ? '' : !h.enabled ? 'Auto check paused' : okMin == null ? 'Not checked yet: press Refresh' : `Checked ${ago(Math.floor(new Date(h.last_ok_at) / 1000))}`;
   const alerts = board?.alerts || [];
 
   const kpis = [
@@ -103,11 +115,13 @@ export default function Fleet({ access }) {
         <div className="flex items-start gap-3 flex-wrap">
           <div className="flex-1 min-w-[220px]">
             <h1 className="fl-hero-title"><span>Fleet</span></h1>
-            <div className="fl-hero-sub">Every non-scheduled aircraft in India: where it is, where it stays, who to call.</div>
+            <div className="fl-hero-sub">Every non-scheduled aircraft in India: where it is, where it stays, who to call. Auto check daily at 5:30 am.</div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {h && <span className="fl-health" title={h.last_error || ''}><i className={healthy ? 'live' : ''} style={{ background: healthy ? undefined : h.enabled ? TONE.lost : '#8E8E93' }} />{healthText}</span>}
-            <button type="button" className="fl-hbtn ghost" onClick={() => setShowSettings(true)} aria-label="Fleet settings"><Icon name="settings" size={16} /><span className="hidden sm:inline">Settings</span></button>
+            <button type="button" className="fl-hbtn ghost" onClick={refresh} disabled={refreshing} aria-label="Refresh live positions" title="Checks all of India now (10 calls)">
+              {refreshing ? <Spinner /> : <Icon name="refresh" size={16} />}<span>{refreshing ? 'Refreshing…' : 'Refresh'}</span></button>
+            <button type="button" className="fl-hbtn ghost" onClick={() => setShowSettings(true)} aria-label="Fleet settings"><Icon name="settings" size={16} /></button>
             <button type="button" className="fl-hbtn" onClick={openFind}><Icon name="search" size={16} />Find aircraft</button>
           </div>
         </div>
@@ -122,7 +136,7 @@ export default function Fleet({ access }) {
       </section>
 
       {error && !board && <div className="fl-panel p-4 text-[14px]">{error} <button type="button" className="text-[#0A63CE] font-semibold ml-2" onClick={load}>Try again</button></div>}
-      {error && board && <div className="text-[12.5px] text-[#B25000] px-1">Couldn’t refresh just now; showing the last data. It retries by itself.</div>}
+      {error && board && <div className="text-[12.5px] text-[#B25000] px-1">Couldn’t load the latest; showing the last data. <button type="button" className="font-semibold underline" onClick={load}>Try again</button></div>}
 
       {/* alerts: possible empty legs, permits running out */}
       {alerts.length > 0 && (

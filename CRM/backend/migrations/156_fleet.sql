@@ -3,11 +3,12 @@
 -- Internal only: nothing here is shown to customers.
 --
 --   DGCA NSOP list (seed 156b)  ->  fleet_operator + fleet_aircraft
---   pg_cron every 10 min  ->  crm-fleet Edge Function  ->  svc_fleet_plan (is a sweep due, which circles, budget left)
+--   pg_cron once a day, 05:30 IST (or the Refresh button)  ->  crm-fleet Edge Function  ->  svc_fleet_plan (due? budget left?)
 --     ->  adsb.lol /v2/point (free, ODbL, 10 circles of 250 nm cover 97 % of India)  ->  svc_fleet_ingest (VT- aircraft only)
 --     ->  takeoff / landing events in fleet_flight, live position + short trail on fleet_aircraft
 --   svc_fleet_settle: an aircraft that goes quiet near an airport has landed there; elsewhere it is "out of coverage"
---   svc_fleet_rebuild_homes (nightly): usual base learned from where each aircraft spends its nights
+--   svc_fleet_rebuild_homes (after each full check): usual base learned from where each aircraft spends its nights
+--   Light on the free tiers: 1 Edge Function call + 10 adsb.lol calls a day, no polling from the browser.
 --   The desk adds what no radio can: "Operator confirmed" status, notes, quotes, won / lost
 --
 -- Nothing in Leads, Academy, ADS, Amazon or WhatsApp is changed. Re-runnable: safe to paste into the SQL Editor again.
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS public.fleet_settings (
   source_url text NOT NULL DEFAULT 'https://api.adsb.lol',          -- or the office receiver / a proxy later (same /v2 API)
   sweep_minutes int NOT NULL DEFAULT 30 CHECK (sweep_minutes BETWEEN 10 AND 240),
   active_from time NOT NULL DEFAULT '05:30', active_to time NOT NULL DEFAULT '23:30',     -- Asia/Kolkata
-  daily_calls int NOT NULL DEFAULT 400 CHECK (daily_calls BETWEEN 10 AND 100000),        -- adsb.lol: 500 a day without a key
+  daily_calls int NOT NULL DEFAULT 100 CHECK (daily_calls BETWEEN 10 AND 100000),        -- adsb.lol: 500 a day without a key
   stale_minutes int NOT NULL DEFAULT 20 CHECK (stale_minutes BETWEEN 5 AND 180),
   circles jsonb NOT NULL DEFAULT '[[26.5,76.5],[23.5,84.0],[18.5,77.5],[33.5,76.5],[12.0,77.0],[24.0,72.5],[27.0,92.5],[20.0,81.0],[27.5,78.5],[23.0,89.0]]',
   min_runway jsonb NOT NULL DEFAULT '{"jet": 4500, "turboprop": 2500, "piston": 1800}',   -- desk rule of thumb, feet
@@ -227,7 +228,7 @@ END $$;
 -- 3. Service functions (crm-fleet Edge Function, pg_cron)
 -- =====================================================================================================================
 
--- Is a sweep due? Inside the active hours, every sweep_minutes, within the daily call budget.
+-- Is a sweep due? The morning job runs once a day (skipped if a check ran in the last 20 h); Refresh runs now. Both within the daily call budget.
 -- p_calls: a one-off check of a few calls ("check this area now"): budget only, no schedule.
 DROP FUNCTION IF EXISTS public.svc_fleet_plan(boolean);
 CREATE OR REPLACE FUNCTION public.svc_fleet_plan(p_force boolean DEFAULT false, p_calls int DEFAULT NULL) RETURNS jsonb
@@ -243,8 +244,7 @@ BEGIN
     WHEN p_calls IS NOT NULL THEN CASE WHEN NOT s.enabled THEN 'paused' WHEN left_ < n THEN 'daily budget used' END
     WHEN NOT s.enabled THEN 'paused'
     WHEN left_ < n THEN 'daily budget used'
-    WHEN NOT p_force AND NOT (ist::time >= s.active_from AND ist::time < s.active_to) THEN 'outside active hours'
-    WHEN NOT p_force AND s.last_sweep_at > now() - make_interval(mins => s.sweep_minutes) + interval '30 seconds' THEN 'not due'
+    WHEN NOT p_force AND s.last_sweep_at > now() - interval '20 hours' THEN 'already checked today'
     WHEN s.sweep_pending_since > now() - interval '3 minutes' THEN 'sweep running'
     ELSE NULL END;
   IF reason IS NULL AND p_calls IS NULL THEN UPDATE public.fleet_settings SET sweep_pending_since = now() WHERE id; END IF;
@@ -316,6 +316,7 @@ BEGIN
   END LOOP;
 
   PERFORM public.svc_fleet_settle();
+  IF NOT p_area THEN PERFORM public.svc_fleet_rebuild_homes(); END IF;
   UPDATE public.fleet_settings SET calls_today = calls_today + coalesce(p_calls, 0),
     last_sweep_at = CASE WHEN p_area THEN last_sweep_at ELSE now() END, sweep_pending_since = CASE WHEN p_area THEN sweep_pending_since END,
     last_ok_at = CASE WHEN p_ok THEN now() ELSE last_ok_at END,
@@ -759,16 +760,15 @@ BEGIN
 END $$;
 
 -- =====================================================================================================================
--- 6. Schedules: a light check every 10 minutes (the Edge Function sweeps only when one is due), bases learned nightly 02:30 IST
+-- 6. Schedule: one check a day at 05:30 IST (00:00 UTC). Everything else is the manual Refresh button.
 -- =====================================================================================================================
 DO $$
 DECLARE hdr text := $h$jsonb_build_object('Content-Type', 'application/json', 'x-cron-token', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'crm_cron_token'))$h$;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_net') THEN
     PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname IN ('crm-fleet-sweep', 'crm-fleet-homes');
-    PERFORM cron.schedule('crm-fleet-sweep', '*/10 * * * *', format($j$SELECT net.http_post(url := 'https://syytqcadmtgowckdnbqh.supabase.co/functions/v1/crm-fleet',
+    PERFORM cron.schedule('crm-fleet-sweep', '0 0 * * *', format($j$SELECT net.http_post(url := 'https://syytqcadmtgowckdnbqh.supabase.co/functions/v1/crm-fleet',
       headers := %s, body := '{"job": "sweep"}'::jsonb, timeout_milliseconds := 120000)
       WHERE (SELECT enabled FROM public.fleet_settings WHERE id)$j$, hdr));
-    PERFORM cron.schedule('crm-fleet-homes', '0 21 * * *', $j$SELECT public.svc_fleet_rebuild_homes()$j$);
   END IF;
 END $$;
