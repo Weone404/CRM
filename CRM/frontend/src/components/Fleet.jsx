@@ -5,7 +5,7 @@
 //   #/fleet/find?from&to&pax     Find aircraft (also opened from a Book My Charter lead)
 // Data: api_fleet_* (migration 156). Loaded once when opened (no polling, light on the free tiers). Live positions are
 // checked once a day at 05:30 IST and whenever someone presses Refresh.
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { rpc, run, useLoad, Spinner } from './adsKit';
 import { showToast } from '../utils/toast';
 import { fleetFn } from './fleet/parts';
@@ -13,15 +13,14 @@ import Icon from './icons';
 import { useRoute, navigate, setParams } from '../utils/route';
 import FleetMap from './fleet/FleetMap';
 import { CLASSES, TONE, whereOf, mapPos, isSpecial, isLive, ago, classLabel } from './fleet/kit';
+import { EMPTY, enrich, test, sortRows, facets, activeChips, removeChip, parseQuery, BUILTIN_VIEWS, loadViews, saveViews, loadFilters, saveFilters, applyView, SUB_LABEL, SORTS } from './fleet/filters';
 import './fleet/fleet.css';
 
 const AircraftSheet = lazy(() => import('./fleet/AircraftSheet'));
 const FindSheet = lazy(() => import('./fleet/FindSheet'));
 const SettingsSheet = lazy(() => import('./fleet/SettingsSheet'));
+const FilterSheet = lazy(() => import('./fleet/FilterSheet'));
 
-const STATUS = [['all', 'All'], ['air', 'Flying'], ['ground', 'Parked'], ['lost', 'Last seen flying'], ['desk', 'Confirmed'], ['unseen', 'Not seen yet']];
-const SEATS = [0, 4, 6, 8, 12];
-const ORDER = { air: 0, desk: 1, ground: 2, lost: 3, unseen: 4 };
 const PAGE = 60;
 
 // The board sends each airport once ('places') and aircraft refer to it by code; put the objects back for the screens.
@@ -47,43 +46,58 @@ export default function Fleet({ access }) {
   };
   const now = board?.now || Math.floor(Date.now() / 1000);
   const [view, setView] = useState('map');                  // phones: map | list
-  const [q, setQ] = useState('');
-  const [cls, setCls] = useState([]);
-  const [status, setStatus] = useState('all');
-  const [seats, setSeats] = useState(0);
-  const [special, setSpecial] = useState(false);
-  const [place, setPlace] = useState(null);                 // airport group picked on the map
+  const [f, setFRaw] = useState(loadFilters);               // one filter model: list, map, counts and views all read it
+  const [qText, setQText] = useState(f.q || '');
+  const [place, setPlace] = useState(null);                 // airport group picked on the map (when it has no code)
   const [focus, setFocus] = useState(null);
   const [limit, setLimit] = useState(PAGE);
   const [showSettings, setShowSettings] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [views, setViews] = useState(loadViews);
+  const setF = (next) => { setFRaw(next); setLimit(PAGE); setPlace(null); if (next.q !== f.q) setQText(next.q || ''); };
+  useEffect(() => { saveFilters(f); }, [f]);
+  useEffect(() => { const t = setTimeout(() => { if (qText !== f.q) setFRaw((x) => ({ ...x, q: qText })); }, 180); return () => clearTimeout(t); }, [qText]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ops = useMemo(() => new Map((board?.operators || []).map((o) => [o.id, o])), [board]);
   const all = useMemo(() => (board?.aircraft || []).filter((a) => !a.hid), [board]);
-  const rows = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    return all.map((a) => ({ a, w: whereOf(a, now) })).filter(({ a, w }) => {
-      if (!special && isSpecial(a)) return false;
-      if (cls.length && !cls.includes(a.cls)) return false;
-      if (seats && !(a.seats >= seats)) return false;
-      if (status !== 'all' && w.key !== status) return false;
-      if (place && !place.ids.has(a.id)) return false;
-      if (!term) return true;
-      const o = ops.get(a.op);
-      return `${a.reg} ${a.reg.replace('-', '')} ${a.model} ${o?.name || ''} ${o?.city || ''} ${a.pl?.city || ''} ${a.pl?.c || ''} ${a.home?.city || ''}`.toLowerCase().includes(term);
-    }).sort((x, y) => (ORDER[x.w.key] - ORDER[y.w.key]) || ((y.a.seen || 0) - (x.a.seen || 0)) || x.a.reg.localeCompare(y.a.reg));
-  }, [all, ops, q, cls, status, seats, special, place, now]);
+  const base = useMemo(() => enrich(all, ops, board?.places || {}, now, whereOf), [all, ops, board, now]);
+  const ctx = useMemo(() => ({
+    now,
+    emptyIds: new Set((board?.alerts || []).filter((x) => x.kind === 'empty_leg').map((x) => x.aircraft_id)),
+    expired: new Set((board?.alerts || []).filter((x) => x.kind === 'aop' && x.d?.expired).map((x) => x.operator_id)),
+  }), [board, now]);
+  const cityList = useMemo(() => [...new Set(Object.values(board?.places || {}).map((p) => p.city).filter(Boolean))], [board]);
+  // "6 seats jet near Mumbai" is understood while typing and previewed at once; Enter (or Keep) turns it into filters
+  const parsed = useMemo(() => (qText.trim().length > 2 ? parseQuery(qText, { ...f, q: '' }, cityList) : null), [qText, cityList, f]);
+  const eff = parsed ? parsed.f : f;
+  const rows = useMemo(() => sortRows(base.filter((r) => test(r, eff, ctx) && (!place || place.ids.has(r.a.id))), eff), [base, eff, ctx, place]);
+  const fc = useMemo(() => facets(base, f, ctx), [base, f, ctx]);
+  const chips = activeChips(parsed ? { ...f, q: '' } : f);
+  const parsedLabel = parsed ? activeChips({ ...parsed.f }).filter(([k]) => !['q', 'mode'].includes(k)).map(([, l]) => l).join(' · ') : '';
+  const applyParsed = () => { if (parsed) { setF({ ...parsed.f }); setQText(parsed.f.q || ''); } };
+  const quickCat = (c) => setF({ ...f, cats: f.cats.includes(c) ? f.cats.filter((x) => x !== c) : [...f.cats.filter((x) => !x.startsWith(`${c}:`)), c] });
+  const saveView = () => {
+    const name = window.prompt('Name this view (e.g. “Mumbai midsize jets”)');
+    if (!name?.trim()) return;
+    const { view, ...rest } = f; // eslint-disable-line no-unused-vars
+    const v = { id: `u${Date.now()}`, name: name.trim().slice(0, 40), f: rest, mine: true };
+    const next = [...views, v]; setViews(next); saveViews(next); setFRaw({ ...f, view: v.id });
+  };
+  const delView = (id) => { const next = views.filter((v) => v.id !== id); setViews(next); saveViews(next); if (f.view === id) setFRaw({ ...f, view: null }); };
+  // the map zooms to the chosen "near" place and draws the radius
+  useEffect(() => { if (f.near) setFocus({ lat: f.near.lat, lon: f.near.lon, zoom: f.radius <= 150 ? 3.2 : f.radius <= 350 ? 2.2 : 1.5, key: `near-${f.near.lat}-${f.near.lon}-${f.radius}` }); }, [f.near?.lat, f.near?.lon, f.radius]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const counts = useMemo(() => {
     const c = { air: 0, ground: 0, today: 0, total: 0 };
     for (const a of all) {
-      if (!special && isSpecial(a)) continue;
+      if (!f.special && isSpecial(a)) continue;
       c.total++;
       if (isLive(a, now)) c.air++;
       if (a.st === 'ground') c.ground++;
       if (a.seen && now - a.seen < 86400) c.today++;
     }
     return c;
-  }, [all, special, now]);
+  }, [all, f.special, now]);
 
   const selectedId = route.params?.ac || null;
   const selected = selectedId ? all.find((a) => a.id === selectedId) || (board?.aircraft || []).find((a) => a.id === selectedId) : null;
@@ -105,7 +119,7 @@ export default function Fleet({ access }) {
     ['air', 'Flying now', counts.air, TONE.air],
     ['ground', 'Parked', counts.ground, TONE.ground],
     ['today', 'Seen 24 h', counts.today, '#BF5AF2'],
-    ['all', special ? 'All aircraft' : 'Charter fleet', counts.total, '#AEAEB2'],
+    ['all', f.special ? 'All aircraft' : 'Charter fleet', counts.total, '#AEAEB2'],
   ];
 
   return (
@@ -127,8 +141,8 @@ export default function Fleet({ access }) {
         </div>
         <div className="fl-kpis">
           {kpis.map(([k, label, n, col]) => (
-            <button key={k} type="button" className="fl-kpi" aria-pressed={(k === 'air' || k === 'ground') && status === k}
-              onClick={() => { setStatus(k === 'air' || k === 'ground' ? (status === k ? 'all' : k) : 'all'); setView('list'); }}>
+            <button key={k} type="button" className="fl-kpi" aria-pressed={(k === 'air' || k === 'ground') ? f.status === k : k === 'today' ? f.fresh === 'today' : false}
+              onClick={() => { setF(k === 'air' || k === 'ground' ? { ...f, status: f.status === k ? 'all' : k } : k === 'today' ? { ...f, fresh: f.fresh === 'today' ? null : 'today' } : { ...EMPTY, sort: f.sort }); setView('list'); }}>
               <b>{board ? n : '—'}</b><small><i style={{ background: col }} />{label}</small>
             </button>
           ))}
@@ -141,6 +155,8 @@ export default function Fleet({ access }) {
       {/* alerts: possible empty legs, permits running out */}
       {alerts.length > 0 && (
         <div className="fl-alerts" aria-label="Needs attention">
+          {ctx.emptyIds.size > 1 && <button type="button" className="fl-alert" onClick={() => { setF(applyView(BUILTIN_VIEWS.find((v) => v.id === 'empty'))); setView('list'); }}>
+            <div className="fl-alert-k" style={{ color: '#248A3D' }}>Empty legs</div><div className="font-semibold text-[14.5px] mt-1">See all {ctx.emptyIds.size} on the map</div></button>}
           {alerts.slice(0, 12).map((x, i) => (x.kind === 'empty_leg' ? (
             <button key={i} type="button" className="fl-alert fl-in" style={{ animationDelay: `${i * 40}ms` }} onClick={() => open(x.aircraft_id)}>
               <div className="fl-alert-k" style={{ color: '#248A3D' }}>Possible empty leg</div>
@@ -165,24 +181,50 @@ export default function Fleet({ access }) {
       <div className="fl-main">
         <div className={view === 'map' ? '' : 'hidden lg:block'}>
           <FleetMap aircraft={rows.map((r) => r.a)} now={now} selectedId={selectedId} focus={focus}
-            onSelect={open} onPlace={(g) => { setPlace({ key: g.key, ids: new Set(g.list.map((a) => a.id)) }); setView('list'); }} />
+            ring={eff.near ? { lat: eff.near.lat, lon: eff.near.lon, km: eff.radius } : null}
+            onSelect={open} onPlace={(g) => { setPlace({ key: g.key, ids: new Set(g.list.map((a) => a.id)) }); setLimit(PAGE); setView('list'); }} />
         </div>
 
         <section className={`fl-panel ${view === 'list' ? '' : 'hidden lg:block'}`} aria-label="Aircraft">
           <div className="p-3 grid gap-2.5">
             <div className="fl-search"><Icon name="search" size={16} />
-              <input value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Registration, operator, model or city" aria-label="Search aircraft" />
-              {q && <button type="button" onClick={() => setQ('')} aria-label="Clear search"><Icon name="close" size={15} /></button>}
+              <input value={qText} onChange={(e) => setQText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && parsed) { e.preventDefault(); applyParsed(); } }}
+                placeholder="Try “6 seats jet near Delhi” or VT-…" aria-label="Search aircraft" enterKeyHint="search" />
+              {qText && <button type="button" onClick={() => { setQText(''); setF({ ...f, q: '' }); }} aria-label="Clear search"><Icon name="close" size={15} /></button>}
             </div>
-            <div className="fl-chips">
-              {CLASSES.map((c) => <button key={c.id} type="button" className="fl-chip" aria-pressed={cls.includes(c.id)} onClick={() => { setCls(cls.includes(c.id) ? cls.filter((x) => x !== c.id) : [...cls, c.id]); setLimit(PAGE); }}>{c.label}</button>)}
-              <button type="button" className="fl-chip" aria-pressed={special} onClick={() => setSpecial(!special)} title="Cargo, aerial work and balloons">Cargo & special</button>
+            {parsed && parsedLabel && (
+              <button type="button" className="fl-suggest fl-in text-left" onClick={applyParsed}>
+                <Icon name="zap" size={14} /><span className="flex-1 min-w-0"><b>Showing:</b> {parsedLabel}{parsed.f.q ? ` · “${parsed.f.q}”` : ''}</span><span className="text-[12px] font-bold">Keep ↵</span>
+              </button>
+            )}
+            <div className="flex items-center gap-2">
+              <button type="button" className="fl-filterbtn" onClick={() => setShowFilters(true)} aria-label="Open filters">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M7 12h10M10 18h4" /></svg>Filters{chips.length > 0 && <b>{chips.length}</b>}
+              </button>
+              <div className="fl-chips flex-1 min-w-0">
+                {CLASSES.map((c) => <button key={c.id} type="button" className="fl-chip" aria-pressed={f.cats.includes(c.id) || f.cats.some((t) => t.startsWith(`${c.id}:`))} onClick={() => quickCat(c.id)}>{c.label}</button>)}
+              </div>
+              <label className="fl-sort shrink-0"><span className="sr-only">Sort</span>
+                <select value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value })}>
+                  {SORTS.map(([k, l]) => <option key={k} value={k} disabled={k === 'nearest' && !f.near}>{l}</option>)}
+                </select>
+              </label>
             </div>
-            <div className="fl-chips">
-              {STATUS.map(([k, l]) => <button key={k} type="button" className="fl-chip" aria-pressed={status === k} onClick={() => { setStatus(k); setLimit(PAGE); }}>{l}</button>)}
-              <span className="w-px bg-[rgba(60,60,67,0.15)] mx-0.5" />
-              {SEATS.map((n) => <button key={n} type="button" className="fl-chip" aria-pressed={seats === n} onClick={() => setSeats(n)}>{n ? `${n}+ seats` : 'Any seats'}</button>)}
+            <div className="fl-chips" aria-label="Saved views">
+              {[...BUILTIN_VIEWS, ...views].map((v) => (
+                <span key={v.id} className="inline-flex shrink-0">
+                  <button type="button" className="fl-view" aria-pressed={f.view === v.id} onClick={() => (f.view === v.id ? setF({ ...EMPTY, sort: f.sort }) : setF(applyView(v)))}>{v.name}</button>
+                  {v.mine && f.view === v.id && <button type="button" className="ml-1 text-[12px] text-[#D70015] font-semibold" onClick={() => delView(v.id)} aria-label={`Delete view ${v.name}`}>Delete</button>}
+                </span>
+              ))}
+              {chips.length > 0 && !f.view && <button type="button" className="fl-view" style={{ color: '#0A63CE' }} onClick={saveView}>+ Save view</button>}
             </div>
+            {chips.length > 0 && (
+              <div className="fl-active">
+                {chips.map(([k, l]) => <span key={k} className="fl-achip">{l}<button type="button" onClick={() => setF({ ...removeChip(f, k), view: null })} aria-label={`Remove ${l}`}><Icon name="close" size={11} /></button></span>)}
+                <button type="button" className="text-[12.5px] font-semibold text-[#0A63CE] px-1" onClick={() => setF({ ...EMPTY, sort: f.sort })}>Clear all</button>
+              </div>
+            )}
             {place && (
               <div className="flex items-center gap-2 text-[13px] font-semibold px-1">
                 <Icon name="pin" size={14} />{place.ids.size} aircraft at {place.key}
@@ -191,9 +233,9 @@ export default function Fleet({ access }) {
             )}
           </div>
           {!board && !error && Array.from({ length: 6 }).map((_, i) => <div key={i} className="fl-row"><div className="fl-row-icon" style={{ opacity: 0.25 }} /><div className="h-3 rounded bg-[rgba(118,118,128,0.15)] w-2/3" /><div /></div>)}
-          {board && rows.length === 0 && <div className="p-8 text-center text-[14px] text-[rgba(60,60,67,0.62)]">No aircraft match these filters.</div>}
+          {board && rows.length === 0 && <div className="p-8 text-center text-[14px] text-[rgba(60,60,67,0.62)]">No aircraft match these filters. <button type="button" className="text-[#0A63CE] font-semibold" onClick={() => setF({ ...EMPTY, sort: f.sort })}>Clear all</button></div>}
           <div>
-            {rows.slice(0, limit).map(({ a, w }, i) => {
+            {rows.slice(0, limit).map(({ a, w, sub, dist }, i) => {
               const o = ops.get(a.op);
               return (
                 <button key={a.id} type="button" className={`fl-row ${i < 14 ? 'fl-in' : ''}`} style={i < 14 ? { animationDelay: `${i * 22}ms` } : undefined}
@@ -201,7 +243,7 @@ export default function Fleet({ access }) {
                   <span className="fl-row-icon" aria-hidden="true"><Icon name={a.cls === 'helicopter' ? 'heli' : 'plane'} size={18} /><i style={{ background: w.tone }} /></span>
                   <span className="min-w-0">
                     <span className="flex items-baseline gap-2"><span className="fl-mono fl-row-reg whitespace-nowrap">{a.reg}</span><span className="text-[12.5px] text-[rgba(60,60,67,0.7)] truncate">{a.model}</span></span>
-                    <span className="block fl-row-sub">{o?.partner ? '★ ' : ''}{o?.name}{a.seats ? ` · ${a.seats} seats` : a.sn ? ` · ${a.sn === 'cargo' ? 'Cargo' : 'Aerial work'}` : ''} · {classLabel(a.cls)}</span>
+                    <span className="block fl-row-sub">{o?.partner ? '★ ' : ''}{o?.name}{a.seats ? ` · ${a.seats} seats` : a.sn ? ` · ${a.sn === 'cargo' ? 'Cargo' : 'Aerial work'}` : ''} · {sub ? SUB_LABEL[sub] : classLabel(a.cls)}{dist != null && f.near ? ` · ${Math.round(dist)} km` : ''}</span>
                   </span>
                   <span className="fl-row-st" style={{ color: w.tone === TONE.unseen ? 'rgba(60,60,67,0.55)' : w.key === 'ground' ? '#0A63CE' : w.key === 'air' ? '#248A3D' : w.key === 'lost' ? '#B25000' : w.key === 'desk' ? '#9A7A1E' : w.tone }}>
                     {w.label}<small>{[w.line, w.when].filter(Boolean).join(' · ')}</small>
@@ -224,6 +266,7 @@ export default function Fleet({ access }) {
           <FindSheet initial={route.params || {}} now={now} onClose={() => navigate('fleet', null, {}, { scroll: false })}
             onOpen={(id) => navigate('fleet', null, { ac: id, lead: route.params?.lead }, { scroll: false })} onShowOnMap={setFocus} />
         )}
+        {showFilters && <FilterSheet f={f} set={(n) => setF({ ...n, view: null })} counts={fc} total={rows.length} onClose={() => setShowFilters(false)} />}
         {showSettings && <SettingsSheet health={board?.health} list={board?.list} canManage={!!access?.can_manage} isAdmin={!!access?.is_admin} onClose={() => setShowSettings(false)} onChanged={load} />}
       </Suspense>
     </div>

@@ -24,7 +24,7 @@ const loadGeo = () => (geoPromise ||= import('./india.json').then((m) => {
   return { dots: new Float32Array(g.dots.flatMap(([lo, la]) => W(lo, la))), rings: g.rings.map((r) => r.map(([lo, la]) => W(lo, la))) };
 }));
 
-export default function FleetMap({ aircraft, now, selectedId, onSelect, onPlace, focus, showBases = true, className = '' }) {
+export default function FleetMap({ aircraft, now, selectedId, onSelect, onPlace, focus, ring, showBases = true, className = '' }) {
   const wrap = useRef(null), cv = useRef(null), tip = useRef(null);
   const cam = useRef({ x: 0, y: -3.2, zoom: 0.9, yaw: -0.12, pitch: 0.82 });
   const anim = useRef(null);
@@ -48,7 +48,8 @@ export default function FleetMap({ aircraft, now, selectedId, onSelect, onPlace,
   }, [aircraft, now, showBases]);
   const itemsRef = useRef(items); itemsRef.current = items;
   const selRef = useRef(selectedId); selRef.current = selectedId;
-  useEffect(() => { st.current.dirty = true; kick(); }, [items, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ringRef = useRef(ring); ringRef.current = ring;
+  useEffect(() => { st.current.dirty = true; kick(); }, [items, selectedId, ring?.lat, ring?.lon, ring?.km]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------------ projection
   // trig is computed once per frame (setFrame), so projecting ~4,700 points stays well under a millisecond
@@ -106,6 +107,25 @@ export default function FleetMap({ aircraft, now, selectedId, onSelect, onPlace,
       if (busy.some((b) => Math.abs(b[0] - p[0]) < 26 && Math.abs(b[1] - p[1]) < 26)) continue;   // the airport marker already says where
       ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.fillRect(p[0] - 1, p[1] - 1, 2, 2);
       ctx.fillStyle = 'rgba(220,235,255,0.42)'; ctx.fillText(name.toUpperCase(), p[0] + 6, p[1]);
+    }
+
+    // "near a place" radius: a dashed gold circle on the ground
+    const rg = ringRef.current;
+    if (rg) {
+      const R = 6371, d = rg.km / R, la1 = rg.lat * Math.PI / 180, lo1 = rg.lon * Math.PI / 180;
+      ctx.beginPath(); let first = true;
+      for (let i = 0; i <= 72; i++) {
+        const b = (i / 72) * 2 * Math.PI;
+        const la2 = Math.asin(Math.sin(la1) * Math.cos(d) + Math.cos(la1) * Math.sin(d) * Math.cos(b));
+        const lo2 = lo1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la1), Math.cos(d) - Math.sin(la1) * Math.sin(la2));
+        const p = project(...W(lo2 * 180 / Math.PI, la2 * 180 / Math.PI));
+        if (!p) { first = true; continue; }
+        if (first) { ctx.moveTo(p[0], p[1]); first = false; } else ctx.lineTo(p[0], p[1]);
+      }
+      ctx.fillStyle = 'rgba(233,196,106,0.06)'; ctx.fill();
+      ctx.setLineDash([6, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(233,196,106,0.85)'; ctx.stroke(); ctx.setLineDash([]);
+      const c0 = project(...W(rg.lon, rg.lat));
+      if (c0) { ctx.beginPath(); ctx.arc(c0[0], c0[1], 4, 0, Math.PI * 2); ctx.fillStyle = TONE.desk; ctx.fill(); }
     }
 
     const hits = [];
