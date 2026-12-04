@@ -84,7 +84,7 @@ export const EMPTY = {
 export const FRESH = [['today', 'Seen today'], ['week', 'Seen this week']];
 export const DESK = [['confirmed', 'Confirmed by desk'], ['available', 'Said available']];
 export const STATUS = [['air', 'Flying'], ['ground', 'Parked'], ['lost', 'Last seen flying'], ['desk', 'Confirmed'], ['unseen', 'Not seen yet']];
-export const SORTS = [['smart', 'Best first'], ['nearest', 'Nearest'], ['recent', 'Last seen'], ['seats', 'Most seats'], ['partner', 'Partners first'], ['wins', 'Most wins']];
+export const SORTS = [['smart', 'Best first'], ['nearest', 'Nearest'], ['recent', 'Last seen'], ['seats', 'Most seats'], ['partner', 'Partners first'], ['wins', 'Most wins'], ['busy', 'Busiest (30 days)'], ['idle', 'Least flown (30 days)']];
 
 // Enrich once per board load: everything the filters need, computed once.
 export function enrich(aircraft, ops, places, now, whereOf) {
@@ -156,6 +156,8 @@ export function sortRows(rows, f) {
     seats: (x, y) => (y.a.seats || 0) - (x.a.seats || 0),
     partner: (x, y) => (y.o?.partner ? 1 : 0) - (x.o?.partner ? 1 : 0) || (ORDER[x.w.key] - ORDER[y.w.key]),
     wins: (x, y) => (y.o?.won || 0) - (x.o?.won || 0),
+    busy: (x, y) => (y.a.f30 || 0) - (x.a.f30 || 0),
+    idle: (x, y) => (x.a.f30 || 0) - (y.a.f30 || 0) || (ORDER[x.w.key] - ORDER[y.w.key]),
   }[f.sort] || (() => 0);
   return rows.sort((x, y) => by(x, y) || x.a.reg.localeCompare(y.a.reg));
 }
@@ -183,7 +185,7 @@ export function facets(rows, f, ctx) {
 export function activeChips(f) {
   const out = [];
   if (f.emptyLegs) out.push(['emptyLegs', 'Possible empty legs']);
-  if (f.near) out.push(['near', `Within ${f.radius} km of ${f.near.city || f.near.name}`]);
+  if (f.near) out.push(['near', `Within ${f.radius} km of ${f.near.kind === 'locality' ? f.near.name : f.near.city || f.near.name}`]);
   if (f.region) out.push(['region', f.region]);
   if (f.group) out.push(['group', f.group]);
   if (f.area) out.push(['area', f.areaLabel || f.area]);

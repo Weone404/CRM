@@ -33,7 +33,7 @@ export default function FilterSheet({ f, set, counts, total, onClose }) {
   const groups = Object.entries(counts.group).filter(([g]) => g).sort((a, b) => b[1] - a[1]);
   const areas = Object.entries(counts.area).sort((a, b) => b[1] - a[1]);
   const showAreas = f.mode !== 'office' && (f.group || f.region);
-  const RAD = [100, 300, 500, 1000];
+  const RAD = [25, 50, 100, 300, 500, 1000];
 
   return (
     <Sheet onClose={onClose} label="Filters" head={(
@@ -65,9 +65,11 @@ export default function FilterSheet({ f, set, counts, total, onClose }) {
 
       <div className="fl-card">
         <h4>Near a place</h4>
-        <PlacePicker value={f.near ? { ident: f.near.code, code: f.near.code, name: f.near.name, city: f.near.city } : null}
-          onChange={(p) => set({ ...f, near: p ? { code: p.code, name: p.name, city: p.city, lat: p.lat, lon: p.lon } : null, sort: p ? 'smart' : f.sort })}
-          placeholder="City, airport or helipad" />
+        <PlacePicker localities value={f.near ? { ident: f.near.code || `geo:${f.near.lat},${f.near.lon}`, code: f.near.code, name: f.near.name, city: f.near.city, kind: f.near.kind, lat: f.near.lat } : null}
+          onChange={(p) => set({ ...f, near: p ? { code: p.code, name: p.name, city: p.city, lat: p.lat, lon: p.lon, kind: p.kind === 'locality' ? 'locality' : undefined,
+            air: p.nearest?.airport ? `${p.nearest.airport.iata || p.nearest.airport.code} ${p.nearest.airport.km} km` : undefined } : null, sort: p ? 'smart' : f.sort })}
+          placeholder="Area, city, airport or helipad" />
+        {f.near?.kind === 'locality' && f.near.air && <div className="text-[12px] text-[rgba(60,60,67,0.6)] mt-1.5">Nearest airport: {f.near.air}</div>}
         <div className="flex flex-wrap gap-2 mt-2.5">
           {RAD.map((r) => <Opt key={r} on={f.radius === r} disabled={!f.near} onClick={() => set({ ...f, radius: r })}>{r} km</Opt>)}
           {f.near && <button type="button" className="text-[13px] font-semibold text-[#0A63CE] ml-1" onClick={() => set({ ...f, near: null })}>Clear</button>}

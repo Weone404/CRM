@@ -12,7 +12,8 @@ import { fleetFn } from './fleet/parts';
 import Icon from './icons';
 import { useRoute, navigate, setParams } from '../utils/route';
 import FleetMap from './fleet/FleetMap';
-import { CLASSES, TONE, whereOf, mapPos, isSpecial, isLive, ago, classLabel } from './fleet/kit';
+import { CLASSES, TONE, whereOf, mapPos, isSpecial, isLive, ago, classLabel, sunTimes, placeName } from './fleet/kit';
+import { DueList, markDone } from './fleet/Callbacks';
 import { EMPTY, enrich, test, sortRows, facets, activeChips, removeChip, parseQuery, BUILTIN_VIEWS, loadViews, saveViews, loadFilters, saveFilters, applyView, SUB_LABEL, SORTS } from './fleet/filters';
 import './fleet/fleet.css';
 
@@ -24,6 +25,11 @@ const OperatorSheet = lazy(() => import('./fleet/OperatorSheet'));
 const OffersSheet = lazy(() => import('./fleet/OffersSheet'));
 
 const PAGE = 60;
+// Char Dham season: the helipads the desk books most (positions of the BMC-* pads are approximate until corrected in Data checks)
+const CHARDHAM = [['IN-0403', 'Sahastradhara', 30.3758, 78.0983], ['BMC-PHT', 'Phata', 30.577, 79.043], ['BMC-GPK', 'Guptkashi', 30.524, 79.079],
+  ['BMC-KDN', 'Kedarnath', 30.7296, 79.0646], ['BMC-BDR', 'Badrinath', 30.745, 79.494], ['BMC-KHS', 'Kharsali', 30.955, 78.45], ['BMC-HRS', 'Harsil', 31.038, 78.744],
+  ['IN-0087', 'Gauchar', 30.2846, 79.1617]];
+const csvCell = (v) => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
 // the last board is kept on this device so the page opens instantly; the fresh one replaces it a moment later
 const CACHE = 'fleet.board.v1';
 const readCache = () => { try { const b = JSON.parse(localStorage.getItem(CACHE)); return b?.aircraft ? hydrate(b) : null; } catch { return null; } };
@@ -56,6 +62,7 @@ export default function Fleet({ access }) {
     load();
   };
   const now = fresh?.now || Math.floor(Date.now() / 1000);
+  const [cb, loadCb] = useLoad(() => rpc('api_fleet_callbacks'), [], { onFocus: true });
   const [view, setView] = useState('map');                  // phones: map | list
   const [f, setFRaw] = useState(loadFilters);               // one filter model: list, map, counts and views all read it
   const [qText, setQText] = useState(f.q || '');
@@ -118,6 +125,30 @@ export default function Fleet({ access }) {
     if (p) setFocus({ lat: p.lat, lon: p.lon, zoom: 2.6, key: `${id}-${Date.now()}` });
   };
   const findOpen = route.section === 'find';
+  const exportCsv = () => {
+    const head = ['Registration', 'Model', 'Type', 'Size', 'Seats', 'Operator', 'Phone', 'WhatsApp', 'Status', 'Where', 'Last seen (IST)', 'Usual base', 'Flights 30 days', 'Possibly inactive'];
+    const lines = rows.map(({ a, w, o, sub }) => [a.reg, a.model, classLabel(a.cls), sub ? SUB_LABEL[sub] : '', a.seats ?? '', o?.name, o?.ph || '', o?.wa || '', w.label, w.line,
+      a.seen ? new Date(a.seen * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '', a.home ? placeName(a.home) : '', a.f30 || 0, a.inact ? 'yes' : ''].map(csvCell).join(','));
+    const blob = new Blob([`\uFEFF${[head.join(','), ...lines].join('\n')}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob); const el = document.createElement('a');
+    el.href = url; el.download = `fleet-${new Date().toISOString().slice(0, 10)}-${rows.length}.csv`; document.body.appendChild(el); el.click(); el.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    showToast(`Exported ${rows.length} aircraft`, 'success');
+  };
+  // desk shortcuts: / search · F find aircraft · R refresh · Esc closes (built in). Ignored while typing or when a window is open.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('[data-modal]')) return;
+      if (e.key === '/') { e.preventDefault(); setView('list'); setTimeout(() => document.querySelector('.fl-search input')?.focus(), 30); }
+      else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); navigate('fleet', 'find', {}, { scroll: false }); }
+      else if ((e.key === 'r' || e.key === 'R') && !refreshing) { e.preventDefault(); refresh(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  const kdn = f.view === 'chardham' ? sunTimes(30.7296, 79.0646, new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10)) : null;
   const openFind = () => navigate('fleet', 'find', {}, { scroll: false });
 
   const h = board?.health;
@@ -165,6 +196,13 @@ export default function Fleet({ access }) {
       {error && board && <div className="text-[12.5px] text-[#B25000] px-1">Couldn’t load the latest; showing the last data. <button type="button" className="font-semibold underline" onClick={load}>Try again</button></div>}
 
       {/* alerts: possible empty legs, permits running out */}
+      {cb?.due?.length > 0 && (
+        <section className="fl-panel p-3 fl-in" aria-label="Call backs due">
+          <div className="text-[12px] font-bold uppercase tracking-wide text-[#C0271D] px-1">Call back today · {cb.due.length}</div>
+          <div className="px-1"><DueList items={cb.due} onDone={(c) => markDone(c).then((r) => r && loadCb())} onOpen={(c) => (c.aircraft_id ? open(c.aircraft_id) : setParams({ op: c.operator_id }))} /></div>
+        </section>
+      )}
+
       {alerts.length > 0 && (
         <div className="fl-alerts" aria-label="Needs attention">
           {ctx.emptyIds.size > 1 && <button type="button" className="fl-alert" onClick={() => { setF(applyView(BUILTIN_VIEWS.find((v) => v.id === 'empty'))); setView('list'); }}>
@@ -230,11 +268,24 @@ export default function Fleet({ access }) {
                 </span>
               ))}
               {chips.length > 0 && !f.view && <button type="button" className="fl-view" style={{ color: '#0A63CE' }} onClick={saveView}>+ Save view</button>}
+              <button type="button" className="fl-view shrink-0" onClick={exportCsv} disabled={!rows.length} title="Download what the list shows (CSV, opens in Excel)">⤓ CSV · {rows.length}</button>
             </div>
             {chips.length > 0 && (
               <div className="fl-active">
                 {chips.map(([k, l]) => <span key={k} className="fl-achip">{l}<button type="button" onClick={() => setF({ ...removeChip(f, k), view: null })} aria-label={`Remove ${l}`}><Icon name="close" size={11} /></button></span>)}
                 <button type="button" className="text-[12.5px] font-semibold text-[#0A63CE] px-1" onClick={() => setF({ ...EMPTY, sort: f.sort })}>Clear all</button>
+              </div>
+            )}
+            {f.view === 'chardham' && (
+              <div className="rounded-2xl p-3 fl-in" style={{ background: 'rgba(233,196,106,0.14)' }}>
+                <div className="text-[13px]"><b>Char Dham</b> · Kedarnath today: sunrise {kdn?.rise} · sunset <b>{kdn?.set}</b> IST. Helicopters fly in daylight only.</div>
+                <div className="fl-chips mt-2" aria-label="Helipads">
+                  {CHARDHAM.map(([id, name, lat, lon]) => (
+                    <button key={id} type="button" className="fl-chip" aria-pressed={f.near?.code === id}
+                      onClick={() => setF({ ...f, near: { code: id, name, city: name, lat, lon }, radius: f.near?.code === id ? f.radius : 50 })}>{name}</button>
+                  ))}
+                </div>
+                <button type="button" className="text-[12.5px] font-semibold text-[#0A63CE] mt-2" onClick={() => navigate('fleet', 'find', { from: 'Dehradun', to: 'BMC-KDN', cls: 'helicopter' }, { scroll: false })}>Find helicopters Dehradun → Kedarnath ›</button>
               </div>
             )}
             {place && (
@@ -255,7 +306,7 @@ export default function Fleet({ access }) {
                   <span className="fl-row-icon" aria-hidden="true"><Icon name={a.cls === 'helicopter' ? 'heli' : 'plane'} size={18} /><i style={{ background: w.tone }} /></span>
                   <span className="min-w-0">
                     <span className="flex items-baseline gap-2"><span className="fl-mono fl-row-reg whitespace-nowrap">{a.reg}</span><span className="text-[12.5px] text-[rgba(60,60,67,0.7)] truncate">{a.model}</span></span>
-                    <span className="block fl-row-sub">{a.inact ? <span className="fl-tag mr-1" style={{ color: '#6E6E73', background: 'rgba(118,118,128,0.12)', padding: '0 6px' }}>Possibly inactive</span> : null}{o?.partner ? '★ ' : ''}{o?.name}{a.seats ? ` · ${a.seats} seats` : a.sn ? ` · ${a.sn === 'cargo' ? 'Cargo' : 'Aerial work'}` : ''} · {sub ? SUB_LABEL[sub] : classLabel(a.cls)}{dist != null && f.near ? ` · ${Math.round(dist)} km` : ''}</span>
+                    <span className="block fl-row-sub">{a.inact ? <span className="fl-tag mr-1" style={{ color: '#6E6E73', background: 'rgba(118,118,128,0.12)', padding: '0 6px' }}>Possibly inactive</span> : null}{o?.partner ? '★ ' : ''}{o?.name}{a.seats ? ` · ${a.seats} seats` : a.sn ? ` · ${a.sn === 'cargo' ? 'Cargo' : 'Aerial work'}` : ''} · {sub ? SUB_LABEL[sub] : classLabel(a.cls)}{dist != null && f.near ? ` · ${Math.round(dist)} km` : ''}{a.f30 ? ` · ${a.f30} flight${a.f30 > 1 ? 's' : ''}/30d` : ''}</span>
                   </span>
                   <span className="fl-row-st" style={{ color: w.tone === TONE.unseen ? 'rgba(60,60,67,0.55)' : w.key === 'ground' ? '#0A63CE' : w.key === 'air' ? '#248A3D' : w.key === 'lost' ? '#B25000' : w.key === 'desk' ? '#9A7A1E' : w.tone }}>
                     {w.label}<small>{[w.line, w.when].filter(Boolean).join(' · ')}</small>
@@ -273,11 +324,11 @@ export default function Fleet({ access }) {
         {selected && !findOpen && (
           <AircraftSheet key={selected.id} row={selected} op={ops.get(selected.op)} now={now} canManage={!!access?.can_manage} leadId={route.params?.lead}
             trip={{ from: route.params?.tf, to: route.params?.tt }}
-            onClose={() => setParams({ ac: undefined, tf: undefined, tt: undefined })} onChanged={load}
+            onClose={() => setParams({ ac: undefined, tf: undefined, tt: undefined })} onChanged={() => { load(); loadCb(); }}
             onOperator={(id) => setParams({ op: id })} onOffer={makeOffer} />
         )}
         {findOpen && (
-          <FindSheet initial={route.params || {}} now={now} onClose={() => navigate('fleet', null, {}, { scroll: false })}
+          <FindSheet initial={route.params || {}} now={now} onClose={() => { navigate('fleet', null, {}, { scroll: false }); loadCb(); }}
             onOpen={(id, t) => navigate('fleet', null, { ac: id, lead: route.params?.lead, tf: t?.from, tt: t?.to }, { scroll: false })} onShowOnMap={setFocus} />
         )}
         {showFilters && <FilterSheet f={f} set={(n) => setF({ ...n, view: null })} counts={fc} total={rows.length} onClose={() => setShowFilters(false)} />}

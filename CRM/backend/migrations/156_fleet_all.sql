@@ -160,6 +160,14 @@ CREATE INDEX IF NOT EXISTS fleet_offer_status_idx ON public.fleet_offer (status,
 
 -- Airport weather (METAR from aviationweather.gov), cached 30 minutes so the desk never hammers the source.
 CREATE TABLE IF NOT EXISTS public.fleet_metar (icao text PRIMARY KEY, data jsonb, fetched_at timestamptz NOT NULL DEFAULT now());
+-- Locality search answers (OpenStreetMap via Photon), cached 30 days so the same words are asked once.
+CREATE TABLE IF NOT EXISTS public.fleet_geo (q text PRIMARY KEY, data jsonb NOT NULL, fetched_at timestamptz NOT NULL DEFAULT now());
+-- Callback reminders: a note with a time to call the operator back; done when the desk ticks it.
+ALTER TABLE public.fleet_note ADD COLUMN IF NOT EXISTS remind_at timestamptz;
+ALTER TABLE public.fleet_note ADD COLUMN IF NOT EXISTS done_at timestamptz;
+CREATE INDEX IF NOT EXISTS fleet_note_remind_idx ON public.fleet_note (remind_at) WHERE remind_at IS NOT NULL AND done_at IS NULL;
+CREATE INDEX IF NOT EXISTS fleet_note_route_idx ON public.fleet_note (from_place_id, to_place_id, created_at DESC) WHERE from_place_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS fleet_flight_off_idx ON public.fleet_flight (off_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.fleet_sweep_log (
   id bigserial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(),
@@ -170,7 +178,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['fleet_access', 'fleet_settings', 'fleet_list_import', 'fleet_place', 'fleet_operator', 'fleet_aircraft',
-    'fleet_flight', 'fleet_note', 'fleet_sweep_log', 'fleet_sighting', 'fleet_pick', 'fleet_offer', 'fleet_metar'] LOOP
+    'fleet_flight', 'fleet_note', 'fleet_sweep_log', 'fleet_sighting', 'fleet_pick', 'fleet_offer', 'fleet_metar', 'fleet_geo'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
     EXECUTE format('GRANT ALL ON public.%I TO service_role', t);
@@ -470,8 +478,10 @@ BEGIN
                   'pl', (SELECT d.code FROM public.fleet_place d WHERE d.id = a.desk_place_id))) END,
         'trail', CASE WHEN a.state = 'air' AND jsonb_array_length(a.trail) > 0 THEN a.trail END,
         'hid', CASE WHEN a.hidden THEN true END, 'gone', CASE WHEN NOT a.on_dgca_list THEN true END,
-        'inact', CASE WHEN crm_private.fleet_inactive(a.seen_at) AND (a.desk_at IS NULL OR a.desk_at < now() - interval '60 days') THEN true END)) ORDER BY a.reg)
+        'inact', CASE WHEN crm_private.fleet_inactive(a.seen_at) AND (a.desk_at IS NULL OR a.desk_at < now() - interval '60 days') THEN true END,
+        'f30', nullif(ff.n, 0))) ORDER BY a.reg)
       FROM public.fleet_aircraft a
+      LEFT JOIN (SELECT aircraft_id, count(*) AS n FROM public.fleet_flight WHERE off_at > now() - interval '30 days' GROUP BY aircraft_id) ff ON ff.aircraft_id = a.id
       LEFT JOIN public.fleet_place p ON p.id = a.place_id
       LEFT JOIN public.fleet_place h ON h.id = a.home_place_id), '[]'),
     'places', coalesce((SELECT jsonb_object_agg(x.code, jsonb_strip_nulls(jsonb_build_object('n', x.name, 'city', x.city, 'lat', round(x.lat::numeric, 4), 'lon', round(x.lon::numeric, 4), 'k', x.kind, 'st', x.state)))
@@ -479,6 +489,7 @@ BEGIN
                                             UNION SELECT crm_private.fleet_city_place(city) FROM public.fleet_operator)), '{}'),
     'operators', coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
         'id', o.id, 'name', o.name, 'city', o.city, 'partner', CASE WHEN o.partner THEN true END,
+        'ph', coalesce(nullif(o.desk_phone, ''), o.phones[1]), 'wa', nullif(o.desk_whatsapp, ''),
         'base', (SELECT p.code FROM public.fleet_place p WHERE p.id = crm_private.fleet_city_place(o.city)),
         'won', nullif((SELECT count(*) FROM public.fleet_note n WHERE n.operator_id = o.id AND n.kind = 'won'), 0))) ORDER BY o.name)
       FROM public.fleet_operator o), '[]'),
@@ -528,7 +539,7 @@ BEGIN
       FROM (SELECT * FROM public.fleet_flight WHERE aircraft_id = a.id ORDER BY off_at DESC LIMIT 8) f), '[]'),
     'flights_30d', (SELECT count(*) FROM public.fleet_flight WHERE aircraft_id = a.id AND off_at > now() - interval '30 days'),
     'notes', coalesce((SELECT jsonb_agg(jsonb_build_object('id', n.id, 'kind', n.kind, 'body', n.body, 'amount', n.amount, 'route', n.route,
-        'reg', (SELECT x.reg FROM public.fleet_aircraft x WHERE x.id = n.aircraft_id), 'at', n.created_at,
+        'reg', (SELECT x.reg FROM public.fleet_aircraft x WHERE x.id = n.aircraft_id), 'at', n.created_at, 'remind', n.remind_at, 'done', n.done_at,
         'by', (SELECT e.name FROM public.employee e WHERE e.id = n.created_by)) ORDER BY n.created_at DESC)
       FROM (SELECT * FROM public.fleet_note WHERE operator_id = o.id ORDER BY created_at DESC LIMIT 25) n), '[]'),
     'score', (SELECT jsonb_build_object('calls', count(*) FILTER (WHERE kind IN ('call', 'no_answer', 'quote', 'won', 'lost')),
@@ -689,6 +700,7 @@ BEGIN
                   WHEN t.runway_ft >= coalesce((s.min_runway ->> a.class)::int, 0) THEN 'yes' ELSE 'short' END AS fits,
              (SELECT count(*) FROM public.fleet_note n WHERE n.operator_id = o.id AND n.kind = 'won') AS won,
              crm_private.fleet_inactive(a.seen_at) AND (a.desk_at IS NULL OR a.desk_at < now() - interval '60 days') AS inactive,
+             (SELECT count(*) FROM public.fleet_flight fl WHERE fl.aircraft_id = a.id AND fl.off_at > now() - interval '30 days') AS f30,
              crm_private.fleet_km(w.lat, w.lon, f.lat, f.lon)
                + CASE w.source WHEN 'desk' THEN 0 WHEN 'live' THEN 0 WHEN 'parked' THEN 25 WHEN 'lost' THEN 120
                    WHEN 'base' THEN CASE a.home_source WHEN 'operator_city' THEN 350 ELSE 200 END ELSE 400 END
@@ -949,6 +961,7 @@ BEGIN
          AND crm_private.fleet_km(tp.lat, tp.lon, hp.lat, hp.lon) > 150), '[]'),
     'offers', (SELECT jsonb_build_object('draft', count(*) FILTER (WHERE status = 'draft'), 'confirmed', count(*) FILTER (WHERE status = 'confirmed'),
         'published', count(*) FILTER (WHERE status = 'published')) FROM public.fleet_offer WHERE date_to >= current_date AND status IN ('draft', 'confirmed', 'published')),
+    'callbacks', public.api_fleet_callbacks(),
     'permits', coalesce((SELECT jsonb_agg(jsonb_build_object('name', o.name, 'until', o.aop_valid_until) ORDER BY o.aop_valid_until)
         FROM public.fleet_operator o WHERE o.aop_valid_until < current_date + 30), '[]'));
 END $$;
@@ -1073,6 +1086,97 @@ BEGIN
   IF NOT (p_lat BETWEEN 5 AND 38 AND p_lon BETWEEN 67 AND 98) THEN RAISE EXCEPTION 'That position is outside India' USING ERRCODE = 'PT400'; END IF;
   UPDATE public.fleet_place SET lat = p_lat, lon = p_lon, approx = false, edited = true WHERE ident = p_ident;
   IF NOT FOUND THEN RAISE EXCEPTION 'Place not found' USING ERRCODE = 'PT404'; END IF;
+END $$;
+
+-- =====================================================================================================================
+-- 4b. Localities, callbacks, route memory
+-- =====================================================================================================================
+-- Nearest airport (with a runway, or a major one) and nearest helipad to any point: turns "Kamla Nagar" into DEL / a helipad.
+CREATE OR REPLACE FUNCTION public.api_fleet_nearest(p_lat double precision, p_lon double precision) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  PERFORM crm_private.fleet_require();
+  IF p_lat IS NULL OR p_lon IS NULL OR NOT (p_lat BETWEEN 5 AND 38 AND p_lon BETWEEN 67 AND 98) THEN RAISE EXCEPTION 'That place is outside India' USING ERRCODE = 'PT400'; END IF;
+  RETURN jsonb_build_object(
+    'airport', (SELECT jsonb_build_object('ident', p.ident, 'code', p.code, 'iata', p.iata, 'name', p.name, 'city', p.city, 'kind', p.kind, 'lat', p.lat, 'lon', p.lon,
+        'runway_ft', p.runway_ft, 'km', round(crm_private.fleet_km(p_lat, p_lon, p.lat, p.lon)))
+      FROM public.fleet_place p WHERE p.kind <> 'heliport' AND coalesce(p.runway_ft, 0) >= 4000
+     -- a main airport (major, 5,000 ft+) wins unless a smaller strip is over 100 km closer
+     ORDER BY crm_private.fleet_km(p_lat, p_lon, p.lat, p.lon) + CASE WHEN p.major AND p.runway_ft >= 5000 THEN 0 ELSE 100 END LIMIT 1),
+    'helipad', (SELECT jsonb_build_object('ident', p.ident, 'code', p.code, 'iata', p.iata, 'name', p.name, 'city', p.city, 'kind', p.kind, 'lat', p.lat, 'lon', p.lon,
+        'km', round(crm_private.fleet_km(p_lat, p_lon, p.lat, p.lon)))
+      FROM public.fleet_place p WHERE p.kind = 'heliport' AND crm_private.fleet_km(p_lat, p_lon, p.lat, p.lon) <= 60
+     ORDER BY crm_private.fleet_km(p_lat, p_lon, p.lat, p.lon) LIMIT 1));
+END $$;
+
+CREATE OR REPLACE FUNCTION public.svc_fleet_geo_get(p_q text) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT data FROM public.fleet_geo WHERE q = lower(btrim(p_q)) AND fetched_at > now() - interval '30 days';
+$$;
+CREATE OR REPLACE FUNCTION public.svc_fleet_geo_put(p_q text, p_data jsonb) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+  INSERT INTO public.fleet_geo (q, data, fetched_at) VALUES (lower(btrim(p_q)), coalesce(p_data, '[]'), now())
+  ON CONFLICT (q) DO UPDATE SET data = EXCLUDED.data, fetched_at = now();
+  DELETE FROM public.fleet_geo WHERE fetched_at < now() - interval '60 days';
+$$;
+
+-- "Call back at 6 pm": a reminder on the operator (and aircraft / lead). Shown on Home and in Fleet until ticked.
+CREATE OR REPLACE FUNCTION public.api_fleet_callback_add(p_operator uuid, p_at timestamptz, p_body text DEFAULT NULL, p_aircraft uuid DEFAULT NULL, p_lead uuid DEFAULT NULL) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE nid bigint;
+BEGIN
+  PERFORM crm_private.fleet_require();
+  IF p_at IS NULL OR p_at < now() - interval '5 minutes' OR p_at > now() + interval '60 days' THEN RAISE EXCEPTION 'Pick a time in the next 60 days' USING ERRCODE = 'PT400'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.fleet_operator WHERE id = p_operator) THEN RAISE EXCEPTION 'Operator not found' USING ERRCODE = 'PT404'; END IF;
+  IF p_aircraft IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.fleet_aircraft WHERE id = p_aircraft AND operator_id = p_operator) THEN
+    RAISE EXCEPTION 'That aircraft is not with this operator' USING ERRCODE = 'PT400';
+  END IF;
+  INSERT INTO public.fleet_note (operator_id, aircraft_id, lead_id, kind, body, remind_at, created_by)
+  VALUES (p_operator, p_aircraft, p_lead, 'note', coalesce(nullif(btrim(left(p_body, 2000)), ''), 'Call back'), p_at, crm_private.current_employee_id())
+  RETURNING id INTO nid;
+  RETURN nid;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.api_fleet_callback_done(p_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  PERFORM crm_private.fleet_require();
+  UPDATE public.fleet_note SET done_at = now() WHERE id = p_id AND remind_at IS NOT NULL AND done_at IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Reminder not found or already done' USING ERRCODE = 'PT404'; END IF;
+END $$;
+
+-- Open reminders due by the end of today (IST) plus anything overdue; 'later' counts the rest.
+CREATE OR REPLACE FUNCTION public.api_fleet_callbacks() RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE eod timestamptz := ((now() AT TIME ZONE 'Asia/Kolkata')::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata';
+BEGIN
+  PERFORM crm_private.fleet_require();
+  RETURN jsonb_build_object(
+    'due', coalesce((SELECT jsonb_agg(jsonb_build_object('id', n.id, 'at', n.remind_at, 'body', n.body, 'operator', o.name, 'operator_id', o.id,
+        'phone', coalesce(nullif(o.desk_phone, ''), o.phones[1]), 'whatsapp', o.desk_whatsapp, 'aircraft_id', n.aircraft_id,
+        'reg', (SELECT a.reg FROM public.fleet_aircraft a WHERE a.id = n.aircraft_id), 'lead', n.lead_id,
+        'by', (SELECT e.name FROM public.employee e WHERE e.id = n.created_by)) ORDER BY n.remind_at)
+      FROM public.fleet_note n JOIN public.fleet_operator o ON o.id = n.operator_id
+     WHERE n.remind_at IS NOT NULL AND n.done_at IS NULL AND n.remind_at < eod), '[]'),
+    'later', (SELECT count(*) FROM public.fleet_note WHERE remind_at >= eod AND done_at IS NULL));
+END $$;
+
+-- Who quoted / won this route before (same direction or the reverse), last 18 months. The desk's own memory, nothing else.
+CREATE OR REPLACE FUNCTION public.api_fleet_route(p_from text, p_to text) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE f public.fleet_place; t public.fleet_place;
+BEGIN
+  PERFORM crm_private.fleet_require();
+  SELECT * INTO f FROM public.fleet_place WHERE ident = p_from OR code = p_from OR iata = p_from ORDER BY major DESC LIMIT 1;
+  SELECT * INTO t FROM public.fleet_place WHERE ident = p_to OR code = p_to OR iata = p_to ORDER BY major DESC LIMIT 1;
+  IF f.id IS NULL OR t.id IS NULL THEN RETURN '[]'; END IF;
+  RETURN coalesce((SELECT jsonb_agg(x ORDER BY x.at DESC) FROM (
+      SELECT n.id, n.kind, n.amount, n.created_at AS at, o.name AS operator, o.id AS operator_id, a.id AS aircraft_id, a.reg, a.model,
+             (n.from_place_id = t.id) AS reverse
+        FROM public.fleet_note n JOIN public.fleet_operator o ON o.id = n.operator_id LEFT JOIN public.fleet_aircraft a ON a.id = n.aircraft_id
+       WHERE n.kind IN ('quote', 'won') AND n.created_at > now() - interval '18 months'
+         AND ((n.from_place_id = f.id AND n.to_place_id = t.id) OR (n.from_place_id = t.id AND n.to_place_id = f.id))
+       ORDER BY n.created_at DESC LIMIT 8) x), '[]');
 END $$;
 
 -- =====================================================================================================================

@@ -6,6 +6,7 @@ import Icon from '../icons';
 import { Sheet, CloseX, PlacePicker, ContactRow } from './parts';
 import { classLabel, whereOf, ago, placeName, inr } from './kit';
 import { subOf } from './filters';
+import { RemindPicker, addCallback, markDone, timeIST } from './Callbacks';
 
 const NOTE_KIND = { call: ['Called', '#0A63CE'], no_answer: ['No answer', '#8E8E93'], quote: ['Quote', '#B8860B'], won: ['Won', '#248A3D'], lost: ['Lost', '#D70015'], note: ['Note', '#5856D6'] };
 const DESK = [['available', 'Available'], ['busy', 'Busy'], ['maintenance', 'Maintenance']];
@@ -137,6 +138,10 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, trip = 
             <button type="button" className="fl-btn" disabled={saving || (kind === 'note' && !body.trim())} onClick={() => addNote()}>{saving ? <Spinner /> : null}Save</button>
           </div>
         )}
+        <div className="mt-3">
+          <div className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)]">Remind me to call back</div>
+          <RemindPicker onPick={async (at) => { if (await addCallback({ operator: row.op, aircraft: row.id, lead: leadId, at, body: body.trim() || null })) { setBody(''); reload(); } }} />
+        </div>
         {d?.score && (d.score.calls > 0 || d.score.won > 0) && (
           <div className="grid grid-cols-4 gap-2 mt-3 text-center">
             {[['Logged', d.score.calls], ['Quotes', d.score.quotes], ['Won', d.score.won], ['No answer', d.score.no_answer]].map(([l, v]) => (
@@ -156,6 +161,9 @@ export default function AircraftSheet({ row, op, now, canManage, leadId, trip = 
                   <button type="button" onClick={() => delNote(n)} aria-label="Delete note" className="text-[rgba(60,60,67,0.4)] hover:text-[#D70015]"><Icon name="trash" size={13} /></button>
                 </div>
                 {n.body && <div className="text-[13.5px] mt-0.5">{n.body}</div>}
+                {n.remind && <div className="text-[12px] mt-0.5 flex items-center gap-2" style={{ color: n.done ? '#248A3D' : new Date(n.remind) < new Date() ? '#D70015' : '#0A63CE' }}>
+                  {n.done ? '✓ Called back' : `Call back ${timeIST(n.remind)}`}
+                  {!n.done && <button type="button" className="font-semibold underline" onClick={() => markDone(n).then((r) => r && reload())}>Done</button>}</div>}
                 <div className="text-[11.5px] text-[rgba(60,60,67,0.5)]">{n.by}</div>
               </div>
             ))}

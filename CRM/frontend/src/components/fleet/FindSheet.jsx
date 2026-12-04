@@ -17,11 +17,30 @@ const PAX = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 19, 30];
 const MAX_PICK = 5;
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
+// A locality is flown from / to its nearest airport. Its nearest helipad (within 60 km) is used instead when only helicopters
+// are asked for, or when there is no airport within 100 km.
+const resolve = (p, heliOnly) => {
+  if (!p || p.kind !== 'locality') return p;
+  const a = p.nearest?.airport, h = p.nearest?.helipad;
+  return h && (heliOnly || !a || a.km > 100) ? h : a || h || null;
+};
+function Via({ p, used }) {
+  const a = p.nearest?.airport, h = p.nearest?.helipad;
+  if (!used) return <div className="text-[12px] text-[#B25000] -mt-1">No airport found near {p.name}.</div>;
+  return <div className="text-[12px] text-[rgba(60,60,67,0.65)] -mt-1">Using <b>{used.city || used.name} {used.iata || used.code}</b> ({used.km} km from {p.name})
+    {h && used.ident !== h.ident ? ` · helipad ${h.name} ${h.km} km` : a && used.ident !== a.ident ? ` · airport ${a.iata || a.code} ${a.km} km` : ''}</div>;
+}
+
 export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOnMap }) {
-  const [from, setFrom] = useState(null);
+  const [from, setFrom] = useState(null);                   // airport / helipad used for matching
   const [to, setTo] = useState(null);
+  const [fromIn, setFromIn] = useState(null);               // what was typed: may be a locality (Kamla Nagar)
+  const [toIn, setToIn] = useState(null);
   const [pax, setPax] = useState(initial.pax ? Math.min(30, Math.max(1, Number(initial.pax) || 1)) : 2);
   const [cls, setCls] = useState(initial.cls ? [initial.cls] : []);
+  const heliOnly = cls.length === 1 && cls[0] === 'helicopter';
+  // switching to "Helicopters" re-resolves typed localities to their helipads (and back)
+  useEffect(() => { if (fromIn?.kind === 'locality') setFrom(resolve(fromIn, heliOnly)); if (toIn?.kind === 'locality') setTo(resolve(toIn, heliOnly)); }, [heliOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   const [date, setDate] = useState(initial.date && /^\d{4}-\d{2}-\d{2}$/.test(initial.date) ? initial.date : '');
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -35,7 +54,7 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
   useEffect(() => {
     let live = true;
     const pick = (q, set) => q && rpc('api_fleet_place_search', { p_q: q, p_limit: 1 }).then((r) => { if (live && r?.[0]) set(r[0]); }, () => {});
-    pick(initial.from, setFrom); pick(initial.to, setTo);
+    pick(initial.from, (p) => { setFrom(p); setFromIn(p); }); pick(initial.to, (p) => { setTo(p); setToIn(p); });
     return () => { live = false; };
   }, [initial.from, initial.to]);
 
@@ -72,6 +91,15 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
     rpc('api_fleet_rates', { p_cls: rateCls, p_size: rateSub, p_km: km }).then(setRates, () => {});
   }, [km, rateCls, rateSub]);
 
+  // who quoted / won this route before (either direction)
+  const [route, setRoute] = useState(null);
+  useEffect(() => {
+    setRoute(null);
+    if (!from?.ident || !to?.ident) return undefined;
+    let live = true;
+    rpc('api_fleet_route', { p_from: from.ident, p_to: to.ident }).then((r) => { if (live) setRoute(r || []); }, () => {});
+    return () => { live = false; };
+  }, [from?.ident, to?.ident]);
   const sunAt = to || from;
   const sun = sunAt ? sunTimes(sunAt.lat, sunAt.lon, date || today()) : null;
   const heliAsked = cls.includes('helicopter') || to?.kind === 'heliport' || res?.results?.some((x) => x.cls === 'helicopter');
@@ -81,7 +109,8 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
     else if (sel.length >= MAX_PICK) showToast(`Tick up to ${MAX_PICK}`, 'info');
     else setSel([...sel, id]);
   };
-  const trip = { from: from?.ident, to: to?.ident, fromName: from ? (from.city || from.name) : '', toName: to ? (to.city || to.name) : '', pax, date };
+  const nameOf = (typed, used) => (typed?.kind === 'locality' ? typed.name : used ? (used.city || used.name) : '');
+  const trip = { from: from?.ident, to: to?.ident, fromName: nameOf(fromIn, from), toName: nameOf(toIn, to), pax, date };
 
   const checkArea = async () => {
     if (!from) return;
@@ -108,8 +137,10 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
       )}>
         <div className="fl-card grid gap-3">
           <div className="grid gap-2">
-            <PlacePicker label="Pickup" value={from} onChange={setFrom} placeholder="City or airport" autoFocus={!initial.from} />
-            <PlacePicker label="Destination (optional)" value={to} onChange={setTo} placeholder="City, airport or helipad" />
+            <PlacePicker localities label="Pickup" value={fromIn} onChange={(p) => { setFromIn(p); setFrom(resolve(p, heliOnly)); }} placeholder="Area, city or airport" autoFocus={!initial.from} />
+            {fromIn?.kind === 'locality' && <Via p={fromIn} used={from} />}
+            <PlacePicker localities label="Destination (optional)" value={toIn} onChange={(p) => { setToIn(p); setTo(resolve(p, heliOnly)); }} placeholder="Area, city, airport or helipad" />
+            {toIn?.kind === 'locality' && <Via p={toIn} used={to} />}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)]">Date (optional)
@@ -158,6 +189,17 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
                   <div className="text-[11.5px] text-[rgba(60,60,67,0.55)] mt-0.5">From your desk’s own logged quotes. A guide for the conversation, not a price.</div>
                 </div>
               ) : km ? <div className="text-[12.5px] text-[rgba(60,60,67,0.55)]">No quotes logged yet for similar {classLabel(rateCls)} trips. Each quote you save makes this smarter.</div> : null)}
+              {route?.length > 0 && (
+                <div className="mt-1">
+                  <div className="font-semibold">This route before</div>
+                  {route.slice(0, 5).map((x) => (
+                    <button key={x.id} type="button" className="flex items-center gap-2 w-full text-left py-1 text-[13px]" onClick={() => x.aircraft_id && onOpen(x.aircraft_id, trip)}>
+                      <span className="min-w-0 flex-1 truncate"><b style={{ color: x.kind === 'won' ? '#248A3D' : '#9A6B00' }}>{x.kind === 'won' ? 'Won' : 'Quoted'}</b> {inr(x.amount)} · {x.operator}{x.reg ? <span className="fl-mono text-[rgba(60,60,67,0.6)]"> {x.reg}</span> : null}{x.reverse ? <span className="text-[rgba(60,60,67,0.55)]"> · return direction</span> : null}</span>
+                      <span className="text-[11.5px] text-[rgba(60,60,67,0.5)] shrink-0">{new Date(x.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -201,6 +243,7 @@ export default function FindSheet({ initial = {}, now, onClose, onOpen, onShowOn
                     {r.desk_state === 'available' && <span className="fl-tag" style={{ color: '#248A3D', background: 'rgba(52,199,89,0.12)' }}>Said available</span>}
                     {r.won > 0 && <span className="fl-tag" style={{ color: '#B8860B', background: 'rgba(233,196,106,0.18)' }}>Won {r.won}×</span>}
                     {r.inactive && <span className="fl-tag" style={{ color: '#6E6E73', background: 'rgba(118,118,128,0.12)' }}>Possibly inactive</span>}
+                    {Number(r.f30) > 0 && <span className="fl-tag" style={{ color: '#5856D6', background: 'rgba(88,86,214,0.10)' }}>{r.f30} flight{r.f30 > 1 ? 's' : ''} in 30 days</span>}
                   </div>
                   <div className="mt-2.5"><ContactRow phone={r.phone} whatsapp={r.whatsapp} waText={`Hello, this is Book My Charter. Is ${r.reg} available${res.from ? ` from ${res.from.city || res.from.name}` : ''}${res.to ? ` to ${res.to.city || res.to.name}` : ''}${date ? ` on ${date}` : ''} for ${pax} passenger${pax > 1 ? 's' : ''}?`} /></div>
                 </div>
