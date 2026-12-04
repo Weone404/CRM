@@ -25,6 +25,7 @@ CREATE OR REPLACE FUNCTION pg_temp.ac(r text, lat float8, lon float8, alt text, 
     'flight', replace(r, '-', '') || '  ', 't', 'C56X') $$;
 CREATE OR REPLACE FUNCTION pg_temp.aid(r text) RETURNS uuid LANGUAGE sql SECURITY DEFINER AS $$ SELECT id FROM public.fleet_aircraft WHERE reg = r $$;
 CREATE OR REPLACE FUNCTION pg_temp.opid(r text) RETURNS uuid LANGUAGE sql SECURITY DEFINER AS $$ SELECT operator_id FROM public.fleet_aircraft WHERE reg = r $$;
+CREATE OR REPLACE FUNCTION pg_temp.lastoffer() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS $$ SELECT max(id) FROM public.fleet_offer $$;
 CREATE OR REPLACE FUNCTION pg_temp.st(r text) RETURNS text LANGUAGE sql SECURITY DEFINER AS $$
   SELECT a.state || '@' || coalesce(p.code, '-') FROM public.fleet_aircraft a LEFT JOIN public.fleet_place p ON p.id = a.place_id WHERE a.reg = r $$;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO authenticated, anon, service_role;
@@ -179,6 +180,82 @@ SELECT pg_temp.ok((SELECT r ->> 'phone' FROM jsonb_array_elements(public.api_fle
   'F63 desk phone replaces the DGCA office number');
 RESET ROLE;
 
+
+-- ---------------------------------------------------------------- desk workflow (ask, shortlist, quote memory, lead loop)
+CREATE TABLE public.lead (id uuid PRIMARY KEY, segment text, charter_details jsonb, closed boolean, status text, created_at timestamptz DEFAULT now());
+INSERT INTO public.lead VALUES ('20000000-0000-0000-0000-000000000001', 'charter',
+  '{"from": "Mumbai (BOM) — Chhatrapati Shivaji Maharaj International Airport", "to": "Delhi NCR (DEL) — Indira Gandhi International Airport", "passengers": 5}', false, 'new', now()),
+  ('20000000-0000-0000-0000-000000000002', 'charter', '{"from": "Goa (GOI) — Dabolim", "to": "Bengaluru (BLR) — Kempegowda"}', true, 'new', now());
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT public.api_fleet_pick_set('20000000-0000-0000-0000-000000000001', pg_temp.aid('VT-CVV'));
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-CVV'), 'call', 'Asked on WhatsApp', pg_temp.aid('VT-CVV'), NULL, NULL, '20000000-0000-0000-0000-000000000001', 'VABB', 'VIDP', 'midsize');
+SELECT pg_temp.ok((SELECT public.api_fleet_lead('20000000-0000-0000-0000-000000000001') -> 'picks' -> 0 ->> 'state') = 'asked', 'F80 asking an operator moves the lead''s pick to "asked"');
+SELECT public.api_fleet_pick_set('20000000-0000-0000-0000-000000000001', pg_temp.aid('VT-CVV'));
+SELECT pg_temp.ok((SELECT public.api_fleet_lead('20000000-0000-0000-0000-000000000001') -> 'picks' -> 0 ->> 'state') = 'asked', 'F81 re-shortlisting never moves a pick backwards');
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-CVV'), 'quote', NULL, pg_temp.aid('VT-CVV'), 720000, NULL, '20000000-0000-0000-0000-000000000001', 'VABB', 'VIDP', 'midsize');
+RESET ROLE;
+SELECT pg_temp.ok((SELECT route = 'BOM-DEL' AND km BETWEEN 1100 AND 1200 AND size = 'midsize' FROM public.fleet_note ORDER BY id DESC LIMIT 1), 'F83 quote stores route and distance for the quote memory');
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT pg_temp.fails('SELECT public.api_fleet_note_add(pg_temp.opid(''VT-CVV''), ''quote'', NULL, pg_temp.aid(''VT-CVV''))', '%quoted amount%', 'F84 a quote needs an amount');
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-CVV'), 'quote', NULL, pg_temp.aid('VT-CVV'), 680000, NULL, NULL, 'VABB', 'VIDP', 'midsize');
+SELECT pg_temp.ok((SELECT (r ->> 'n')::int = 2 AND r ->> 'basis' = 'size' AND (r ->> 'min')::int = 680000 AND (r ->> 'max')::int = 720000 FROM (SELECT public.api_fleet_rates('jet', 'midsize', 1140) r) x),
+  'F85 quote memory: similar trips by size and distance');
+SELECT pg_temp.ok((SELECT (public.api_fleet_rates('jet', 'heavy', 1140) ->> 'basis') = 'class'), 'F86 quote memory falls back to all jets when the size has too few quotes');
+SELECT pg_temp.ok((SELECT (public.api_fleet_rates('helicopter', NULL, 200) ->> 'n')::int = 0), 'F87 quote memory is honest when there is nothing to compare');
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-CVV'), 'won', 'Booked', pg_temp.aid('VT-CVV'), 700000, NULL, '20000000-0000-0000-0000-000000000001');
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-CVV'), 'call', NULL, pg_temp.aid('VT-CVV'), NULL, NULL, '20000000-0000-0000-0000-000000000001');
+SELECT pg_temp.ok((SELECT public.api_fleet_lead('20000000-0000-0000-0000-000000000001') -> 'picks' -> 0 ->> 'state') = 'won', 'F88 a later call does not undo "won"');
+SELECT pg_temp.ok((SELECT (o -> 'score' ->> 'won')::int >= 1 AND jsonb_array_length(o -> 'aircraft') >= 1 FROM (SELECT public.api_fleet_operator(pg_temp.opid('VT-CVV')) o) x), 'F89 operator page: fleet and scorecard');
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-DVV'), 'no_answer', NULL, pg_temp.aid('VT-DVV'), NULL, NULL, '20000000-0000-0000-0000-000000000002');
+SELECT pg_temp.ok((SELECT x ->> 'state' = 'asked' FROM jsonb_array_elements(public.api_fleet_lead('20000000-0000-0000-0000-000000000002') -> 'picks') x WHERE x ->> 'reg' = 'VT-DVV'), 'F103 "no answer" still records that the operator was asked');
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-DVV'), 'quote', NULL, pg_temp.aid('VT-DVV'), 300000, NULL, '20000000-0000-0000-0000-000000000002');
+SELECT public.api_fleet_note_add(pg_temp.opid('VT-DVV'), 'call', NULL, pg_temp.aid('VT-DVV'), NULL, NULL, '20000000-0000-0000-0000-000000000002');
+SELECT pg_temp.ok((SELECT x ->> 'state' = 'quoted' AND (x ->> 'amount')::int = 300000 FROM jsonb_array_elements(public.api_fleet_lead('20000000-0000-0000-0000-000000000002') -> 'picks') x WHERE x ->> 'reg' = 'VT-DVV'), 'F104 a follow-up call keeps the quote');
+
+-- ---------------------------------------------------------------- morning brief
+SELECT pg_temp.ok((SELECT jsonb_array_length(b -> 'leads') = 1 AND b -> 'leads' -> 0 ->> 'from_code' = 'VABB' AND (b -> 'leads' -> 0 ->> 'near')::int >= 1
+  FROM (SELECT public.api_fleet_brief() b) x), 'F90 brief: open charter enquiries only, with aircraft near the pickup');
+
+-- ---------------------------------------------------------------- empty-leg offers
+SELECT pg_temp.fails('SELECT public.api_fleet_offer_save(jsonb_build_object(''aircraft_id'', pg_temp.aid(''VT-DVV''), ''from'', ''VOGO'', ''to'', ''VOGO''))', '%same place%', 'F91 offer: from and to must differ');
+SELECT public.api_fleet_offer_save(jsonb_build_object('aircraft_id', pg_temp.aid('VT-DVV'), 'from', 'VOGO', 'to', 'VOBL', 'price', 250000));
+SELECT pg_temp.fails('SELECT public.api_fleet_offer_save(jsonb_build_object(''id'', pg_temp.lastoffer(), ''status'', ''published''))', '%Confirm with the operator first%', 'F92 offer: cannot publish before the operator confirms');
+RESET ROLE;
+SELECT pg_temp.ok((SELECT public.api_public_empty_legs()) = '[]', 'F93 public list is empty while offers are drafts');
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT public.api_fleet_offer_save(jsonb_build_object('id', pg_temp.lastoffer(), 'status', 'confirmed'));
+SELECT public.api_fleet_offer_save(jsonb_build_object('id', pg_temp.lastoffer(), 'status', 'published'));
+RESET ROLE;
+SET ROLE anon;
+SELECT pg_temp.ok((SELECT x ->> 'from_code' = 'GOI' AND NOT (x ? 'reg') AND NOT (x ? 'operator') FROM jsonb_array_elements(public.api_public_empty_legs()) x LIMIT 1),
+  'F94 public list: published offers only, no registration or operator');
+RESET ROLE;
+SELECT pg_temp.fails('SET ROLE anon; SELECT public.api_fleet_offers()', '%permission denied%', 'F95 the desk''s offer list is not public');
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT public.api_fleet_offer_save(jsonb_build_object('aircraft_id', pg_temp.aid('VT-DVV'), 'from', 'BMC-KDN', 'to', 'VIDN'));
+SELECT pg_temp.ok((SELECT x -> 'from' ->> 'ident' = 'BMC-KDN' FROM jsonb_array_elements(public.api_fleet_offers()) x WHERE (x ->> 'id')::bigint = pg_temp.lastoffer()), 'F105 offers carry the place id, so helipad offers can be edited');
+SELECT pg_temp.ok(public.api_fleet_offer_save(jsonb_build_object('id', pg_temp.lastoffer(), 'from', 'BMC-KDN', 'price', '90000')) = pg_temp.lastoffer(), 'F106 editing a helipad offer works');
+RESET ROLE;
+RESET ROLE;
+
+-- ---------------------------------------------------------------- retry, inactive, weather cache, data checks
+UPDATE public.fleet_settings SET last_ok_at = now(), sweep_pending_since = NULL, calls_today = 0;
+SELECT pg_temp.ok(public.svc_fleet_plan(false, NULL, true) ->> 'reason' = 'morning check already succeeded', 'F96 06:30 retry does nothing when 05:30 worked');
+UPDATE public.fleet_settings SET last_ok_at = now() - interval '2 days', last_sweep_at = now() - interval '1 hour', sweep_pending_since = NULL;
+SELECT pg_temp.ok((public.svc_fleet_plan(false, NULL, true) ->> 'due')::boolean, 'F97 06:30 retry runs when 05:30 failed');
+UPDATE public.fleet_settings SET sweep_pending_since = NULL, tracking_since = now() - interval '90 days';
+UPDATE public.fleet_aircraft SET seen_at = now() - interval '70 days', state = 'ground' WHERE reg = 'VT-MVV';
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT pg_temp.ok((SELECT (x ->> 'inact')::boolean FROM jsonb_array_elements(public.api_fleet_board() -> 'aircraft') x WHERE x ->> 'reg' = 'VT-MVV')
+  AND (SELECT (x ->> 'inact') IS NULL FROM jsonb_array_elements(public.api_fleet_board() -> 'aircraft') x WHERE x ->> 'reg' = 'VT-CVV'), 'F98 "possibly inactive" after 60 days unseen');
+SELECT pg_temp.ok((SELECT jsonb_array_length(q -> 'approx_places') = 7 AND jsonb_array_length(q -> 'no_mobile') > 10 FROM (SELECT public.api_fleet_quality() q) x), 'F100 data checks find guessed helipads and operators without a mobile');
+SELECT pg_temp.fails('SELECT public.api_fleet_place_save(''BMC-KDN'', 30.73, 79.06)', '%permission%', 'F101 only managers correct positions');
+RESET ROLE;
+SET ROLE service_role;
+SELECT public.svc_fleet_metar_put(ARRAY['VIDP'], '{"VIDP": {"rawOb": "METAR VIDP"}}');
+SELECT pg_temp.ok((SELECT m -> 'fresh' ? 'VIDP' AND m -> 'stale' = '["VABB"]' FROM (SELECT public.svc_fleet_metar_get(ARRAY['VIDP', 'VABB', 'bad!']) m) x), 'F102 weather cache: fresh vs to-fetch, junk codes ignored');
+RESET ROLE;
+
 -- ---------------------------------------------------------------- list update
 CREATE TEMP TABLE rows_ AS SELECT jsonb_agg(jsonb_build_object('sno', o.dgca_sno, 'name', o.name, 'address', o.address, 'city', o.city,
     'phones', to_jsonb(o.phones), 'emails', to_jsonb(o.emails), 'aop', o.aop_no, 'valid', o.aop_valid_until,
@@ -191,5 +268,5 @@ SELECT pg_temp.ok((SELECT public.api_fleet_import_preview(r) -> 'gone_aircraft' 
 SELECT public.api_fleet_import_apply(r, '2026-11-30', 'test list') FROM rows_;
 RESET ROLE;
 SELECT pg_temp.ok((SELECT NOT on_dgca_list FROM public.fleet_aircraft WHERE reg = 'VT-TUS') AND (SELECT count(*) FROM public.fleet_aircraft) = 471
-  AND (SELECT count(*) FROM public.fleet_note) = 1, 'F71 list update keeps history and notes; aircraft that left are marked, not deleted');
+  AND (SELECT count(*) FROM public.fleet_note) >= 1, 'F71 list update keeps history and notes; aircraft that left are marked, not deleted');
 RESET ROLE;

@@ -20,8 +20,14 @@ const AircraftSheet = lazy(() => import('./fleet/AircraftSheet'));
 const FindSheet = lazy(() => import('./fleet/FindSheet'));
 const SettingsSheet = lazy(() => import('./fleet/SettingsSheet'));
 const FilterSheet = lazy(() => import('./fleet/FilterSheet'));
+const OperatorSheet = lazy(() => import('./fleet/OperatorSheet'));
+const OffersSheet = lazy(() => import('./fleet/OffersSheet'));
 
 const PAGE = 60;
+// the last board is kept on this device so the page opens instantly; the fresh one replaces it a moment later
+const CACHE = 'fleet.board.v1';
+const readCache = () => { try { const b = JSON.parse(localStorage.getItem(CACHE)); return b?.aircraft ? hydrate(b) : null; } catch { return null; } };
+const writeCache = (b) => { try { localStorage.setItem(CACHE, JSON.stringify(b)); } catch { /* full or blocked: fine, just slower next time */ } };
 
 // The board sends each airport once ('places') and aircraft refer to it by code; put the objects back for the screens.
 function hydrate(b) {
@@ -34,7 +40,12 @@ function hydrate(b) {
 
 export default function Fleet({ access }) {
   const route = useRoute();
-  const [board, load, error] = useLoad(() => rpc('api_fleet_board').then(hydrate), [], { onFocus: false });
+  const [cached] = useState(readCache);
+  const [fresh, load, error] = useLoad(() => rpc('api_fleet_board').then((b) => { if (b) writeCache(b); return hydrate(b); }), [], { onFocus: false });
+  const board = fresh || cached;
+  const [offerStart, setOfferStart] = useState(null);
+  const [showOffers, setShowOffers] = useState(false);
+  const makeOffer = (a) => { setOfferStart({ aircraft_id: a.id, reg: a.reg, model: a.model, seats: a.seats ?? '', from: a.st === 'ground' ? a.pl : a.desk?.pl || null, to: a.home || null }); setShowOffers(true); };
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
     setRefreshing(true);
@@ -44,7 +55,7 @@ export default function Fleet({ access }) {
     else if (r) showToast(`Refreshed: ${r.matched ?? 0} of our aircraft seen now${r.error ? ` (${r.error})` : ''}`, r.error ? 'info' : 'success');
     load();
   };
-  const now = board?.now || Math.floor(Date.now() / 1000);
+  const now = fresh?.now || Math.floor(Date.now() / 1000);
   const [view, setView] = useState('map');                  // phones: map | list
   const [f, setFRaw] = useState(loadFilters);               // one filter model: list, map, counts and views all read it
   const [qText, setQText] = useState(f.q || '');
@@ -135,6 +146,7 @@ export default function Fleet({ access }) {
             {h && <span className="fl-health" title={h.last_error || ''}><i className={healthy ? 'live' : ''} style={{ background: healthy ? undefined : h.enabled ? TONE.lost : '#8E8E93' }} />{healthText}</span>}
             <button type="button" className="fl-hbtn ghost" onClick={refresh} disabled={refreshing} aria-label="Refresh live positions" title="Checks all of India now (10 calls)">
               {refreshing ? <Spinner /> : <Icon name="refresh" size={16} />}<span>{refreshing ? 'Refreshing…' : 'Refresh'}</span></button>
+            <button type="button" className="fl-hbtn ghost" onClick={() => { setOfferStart(null); setShowOffers(true); }} title="Empty-leg offers"><Icon name="zap" size={16} /><span>Offers</span></button>
             <button type="button" className="fl-hbtn ghost" onClick={() => setShowSettings(true)} aria-label="Fleet settings"><Icon name="settings" size={16} /></button>
             <button type="button" className="fl-hbtn" onClick={openFind}><Icon name="search" size={16} />Find aircraft</button>
           </div>
@@ -243,7 +255,7 @@ export default function Fleet({ access }) {
                   <span className="fl-row-icon" aria-hidden="true"><Icon name={a.cls === 'helicopter' ? 'heli' : 'plane'} size={18} /><i style={{ background: w.tone }} /></span>
                   <span className="min-w-0">
                     <span className="flex items-baseline gap-2"><span className="fl-mono fl-row-reg whitespace-nowrap">{a.reg}</span><span className="text-[12.5px] text-[rgba(60,60,67,0.7)] truncate">{a.model}</span></span>
-                    <span className="block fl-row-sub">{o?.partner ? '★ ' : ''}{o?.name}{a.seats ? ` · ${a.seats} seats` : a.sn ? ` · ${a.sn === 'cargo' ? 'Cargo' : 'Aerial work'}` : ''} · {sub ? SUB_LABEL[sub] : classLabel(a.cls)}{dist != null && f.near ? ` · ${Math.round(dist)} km` : ''}</span>
+                    <span className="block fl-row-sub">{a.inact ? <span className="fl-tag mr-1" style={{ color: '#6E6E73', background: 'rgba(118,118,128,0.12)', padding: '0 6px' }}>Possibly inactive</span> : null}{o?.partner ? '★ ' : ''}{o?.name}{a.seats ? ` · ${a.seats} seats` : a.sn ? ` · ${a.sn === 'cargo' ? 'Cargo' : 'Aerial work'}` : ''} · {sub ? SUB_LABEL[sub] : classLabel(a.cls)}{dist != null && f.near ? ` · ${Math.round(dist)} km` : ''}</span>
                   </span>
                   <span className="fl-row-st" style={{ color: w.tone === TONE.unseen ? 'rgba(60,60,67,0.55)' : w.key === 'ground' ? '#0A63CE' : w.key === 'air' ? '#248A3D' : w.key === 'lost' ? '#B25000' : w.key === 'desk' ? '#9A7A1E' : w.tone }}>
                     {w.label}<small>{[w.line, w.when].filter(Boolean).join(' · ')}</small>
@@ -260,14 +272,19 @@ export default function Fleet({ access }) {
       <Suspense fallback={null}>
         {selected && !findOpen && (
           <AircraftSheet key={selected.id} row={selected} op={ops.get(selected.op)} now={now} canManage={!!access?.can_manage} leadId={route.params?.lead}
-            onClose={() => setParams({ ac: undefined })} onChanged={load} />
+            trip={{ from: route.params?.tf, to: route.params?.tt }}
+            onClose={() => setParams({ ac: undefined, tf: undefined, tt: undefined })} onChanged={load}
+            onOperator={(id) => setParams({ op: id })} onOffer={makeOffer} />
         )}
         {findOpen && (
           <FindSheet initial={route.params || {}} now={now} onClose={() => navigate('fleet', null, {}, { scroll: false })}
-            onOpen={(id) => navigate('fleet', null, { ac: id, lead: route.params?.lead }, { scroll: false })} onShowOnMap={setFocus} />
+            onOpen={(id, t) => navigate('fleet', null, { ac: id, lead: route.params?.lead, tf: t?.from, tt: t?.to }, { scroll: false })} onShowOnMap={setFocus} />
         )}
         {showFilters && <FilterSheet f={f} set={(n) => setF({ ...n, view: null })} counts={fc} total={rows.length} onClose={() => setShowFilters(false)} />}
-        {showSettings && <SettingsSheet health={board?.health} list={board?.list} canManage={!!access?.can_manage} isAdmin={!!access?.is_admin} onClose={() => setShowSettings(false)} onChanged={load} />}
+        {route.params?.op && !findOpen && <OperatorSheet key={route.params.op} id={route.params.op} now={now} onClose={() => setParams({ op: undefined })} onOpen={(id) => setParams({ op: undefined, ac: id })} />}
+        {showOffers && <OffersSheet start={offerStart} onClose={() => { setShowOffers(false); setOfferStart(null); }} onOpen={(id) => { setShowOffers(false); open(id); }} />}
+        {showSettings && <SettingsSheet health={board?.health} list={board?.list} canManage={!!access?.can_manage} isAdmin={!!access?.is_admin} onClose={() => setShowSettings(false)} onChanged={load}
+          onOperator={(id) => { setShowSettings(false); setParams({ op: id }); }} />}
       </Suspense>
     </div>
   );

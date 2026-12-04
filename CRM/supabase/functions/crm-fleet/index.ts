@@ -1,6 +1,8 @@
 // CRM > Fleet live positions (migration 156). POST with x-cron-token from pg_cron once a day (05:30 IST), or with the user's sign-in (Refresh button):
 //   {job: "sweep"}                   all coverage circles (cron: skipped if a check ran in the last 20 h; Refresh: now, within budget)
 //   {job: "area", lat, lon}          one circle of 250 nm around a pickup point ("check this area now")
+//   {job: "sweep", retry: true}      06:30 IST job: runs only when the 05:30 check failed
+//   {job: "metar", codes: [ICAO]}    airport weather from aviationweather.gov, cached 30 min in the database
 // Source: adsb.lol /v2/point (free, ODbL, keyless limit 500 calls a day per IP). Only VT- aircraft are passed on to the database.
 // The source address is a setting, so the office receiver or a proxy with the same /v2 API can replace it without a code change.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -53,17 +55,41 @@ async function run(plan: Plan, circles: [number, number][], area: boolean) {
   return { ...(r as object), calls, error, seconds: Math.round((Date.now() - t0) / 1000) };
 }
 
+// Airport weather: cached rows first; the rest in ONE request to aviationweather.gov (limit 100 requests/min; METARs change hourly).
+async function metar(codes: unknown) {
+  const list = (Array.isArray(codes) ? codes : []).map((c) => String(c).toUpperCase()).filter((c) => /^[A-Z]{4}$/.test(c)).slice(0, 8);
+  if (!list.length) return { metar: {} };
+  const c = await rpc("svc_fleet_metar_get", { p_codes: list }) as { fresh: Record<string, unknown>; stale: string[] };
+  const out: Record<string, unknown> = { ...c.fresh };
+  if (c.stale.length) {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const res = await fetch(`https://aviationweather.gov/api/data/metar?ids=${c.stale.join(",")}&format=json`, { headers: { "User-Agent": UA }, signal: ctl.signal });
+      const rows = res.status === 200 ? await res.json().catch(() => []) : [];
+      const got: Record<string, unknown> = {};
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!r?.icaoId || got[r.icaoId]) continue;
+        got[r.icaoId] = { raw: r.rawOb, obs: r.obsTime, temp: r.temp, wdir: r.wdir, wspd: r.wspd, visib: r.visib, cat: r.fltCat, wx: r.wxString ?? null, cover: r.cover ?? null };
+      }
+      for (const k of c.stale) out[k] = got[k] ?? null;                 // null = station has no METAR (cached too, so we don't ask again)
+      await rpc("svc_fleet_metar_put", { p_codes: c.stale, p_data: got });
+    } catch { /* weather is optional: return what we have */ } finally { clearTimeout(t); }
+  }
+  return { metar: out };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   try {
-    const body = await req.json().catch(() => ({})) as { job?: string; lat?: number; lon?: number };
+    const body = await req.json().catch(() => ({})) as { job?: string; lat?: number; lon?: number; retry?: boolean; codes?: string[] };
     const job = body.job ?? "sweep";
-    if (!["sweep", "area"].includes(job)) return json(req, 422, { detail: "job: sweep or area" });
+    if (!["sweep", "area", "metar"].includes(job)) return json(req, 422, { detail: "job: sweep, area or metar" });
     const cron = await cronOk(req);
     if (!cron) {
       const a = await asUser(req, "api_fleet_access") as { can_view: boolean };
       if (!a?.can_view) throw new HttpError(403, "You do not have access to Fleet");
     }
+    if (job === "metar") return json(req, 200, await metar(body.codes));
     if (job === "area") {
       const lat = Number(body.lat), lon = Number(body.lon);
       if (!(lat > 5 && lat < 38 && lon > 67 && lon < 98)) return json(req, 422, { detail: "Pick a place in India" });
@@ -71,7 +97,7 @@ Deno.serve(async (req) => {
       if (!plan.due) return json(req, 200, { skipped: plan.reason });
       return json(req, 200, await run(plan, [[lat, lon]], true));
     }
-    const plan = await rpc("svc_fleet_plan", { p_force: !cron }) as Plan;
+    const plan = await rpc("svc_fleet_plan", { p_force: !cron, p_retry: cron && body.retry === true }) as Plan;
     if (!plan.due) return json(req, 200, { skipped: plan.reason });
     return json(req, 200, await run(plan, plan.circles, false));
   } catch (e) {

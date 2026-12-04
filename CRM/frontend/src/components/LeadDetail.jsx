@@ -23,6 +23,7 @@ import { placeQuery, PREF_CLASS } from './fleet/kit';
 import { USE_SUPABASE } from '../backend/mode';
 
 const LeadWhatsApp = lazy(() => import('./whatsapp/LeadWhatsApp'));
+const LeadFleet = lazy(() => import('./fleet/LeadFleet'));
 
 const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('') || '?';
 
@@ -140,10 +141,11 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
                       </dl>
                       {canFleet && trip.from && (
                         <button type="button" className="lp-btn w-full mt-3" style={{ color: '#08111E', background: 'linear-gradient(180deg, #F6E3A9, #E9C46A)', boxShadow: '0 6px 16px rgba(233,196,106,0.3)' }}
-                          onClick={() => { navigate('fleet', 'find', { from: placeQuery(trip.from), to: placeQuery(trip.to), pax: trip.passengers, cls: PREF_CLASS[trip.aircraftPreference], lead: lead.id }); onClose(); }}>
+                          onClick={() => { navigate('fleet', 'find', { from: placeQuery(trip.from), to: placeQuery(trip.to), pax: trip.passengers, cls: PREF_CLASS[trip.aircraftPreference], date: trip.departureDate, lead: lead.id }); onClose(); }}>
                           <Icon name="plane" size={16} />Find aircraft for this trip
                         </button>
                       )}
+                      {canFleet && <Suspense fallback={null}><LeadFleet leadId={lead.id} trip={{ fromCode: placeQuery(trip.from), toCode: placeQuery(trip.to) }} onLeave={onClose} /></Suspense>}
                     </Section>
                   ) : null}
                   <Section icon="profile" title="About this lead" tone="#8E8E93">

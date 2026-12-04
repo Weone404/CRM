@@ -46,7 +46,7 @@ export function PlacePicker({ value, onChange, placeholder = 'City or airport', 
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const seq = useRef(0);
-  useEffect(() => { if (value) setQ(value.city ? `${value.city} · ${value.code}` : value.name); }, [value?.ident]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (value) setQ(value.city ? `${value.city} · ${value.code || value.ident}` : value.name); }, [value?.ident]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const term = q.replace(/ · [A-Z0-9-]+$/, '').trim();
     if (!open || term.length < 2) { setList([]); return undefined; }
@@ -54,7 +54,7 @@ export function PlacePicker({ value, onChange, placeholder = 'City or airport', 
     const t = setTimeout(() => rpc('api_fleet_place_search', { p_q: term, p_limit: 7 }).then((r) => { if (my === seq.current) { setList(r || []); setHi(0); } }, () => {}), 160);
     return () => clearTimeout(t);
   }, [q, open]);
-  const pick = (p) => { onChange(p); setOpen(false); setQ(p.city ? `${p.city} · ${p.code}` : p.name); };
+  const pick = (p) => { onChange(p); setOpen(false); setQ(p.city ? `${p.city} · ${p.code || p.ident}` : p.name); };
   return (
     <div className="fl-pick">
       {label && <div className="text-[12px] font-semibold text-[rgba(60,60,67,0.62)] mb-1">{label}</div>}
