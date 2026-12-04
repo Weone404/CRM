@@ -108,6 +108,12 @@ CREATE TABLE IF NOT EXISTS public.fleet_flight (
 CREATE INDEX IF NOT EXISTS fleet_flight_aircraft_idx ON public.fleet_flight (aircraft_id, off_at DESC);
 CREATE INDEX IF NOT EXISTS fleet_flight_recent_idx ON public.fleet_flight (on_at DESC) WHERE on_at IS NOT NULL;
 
+-- One row per aircraft per day it was seen parked: with one check a day this is what teaches the usual base.
+CREATE TABLE IF NOT EXISTS public.fleet_sighting (
+  aircraft_id uuid NOT NULL REFERENCES public.fleet_aircraft(id) ON DELETE CASCADE,
+  day date NOT NULL, place_id int NOT NULL REFERENCES public.fleet_place(id),
+  PRIMARY KEY (aircraft_id, day));
+
 CREATE TABLE IF NOT EXISTS public.fleet_note (
   id bigserial PRIMARY KEY,
   operator_id uuid NOT NULL REFERENCES public.fleet_operator(id) ON DELETE CASCADE,
@@ -129,7 +135,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['fleet_access', 'fleet_settings', 'fleet_list_import', 'fleet_place', 'fleet_operator', 'fleet_aircraft',
-    'fleet_flight', 'fleet_note', 'fleet_sweep_log'] LOOP
+    'fleet_flight', 'fleet_note', 'fleet_sweep_log', 'fleet_sighting'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('REVOKE ALL ON public.%I FROM anon, authenticated', t);
     EXECUTE format('GRANT ALL ON public.%I TO service_role', t);
@@ -209,7 +215,12 @@ BEGIN
     SELECT * INTO p FROM public.fleet_place WHERE id = a.desk_place_id;
     lat := p.lat; lon := p.lon; place_id := p.id; source := 'desk'; since := a.desk_at; RETURN;
   END IF;
-  IF a.state = 'air' AND a.lat IS NOT NULL THEN lat := a.lat; lon := a.lon; place_id := NULL; source := 'live'; since := a.seen_at; RETURN; END IF;
+  IF a.state = 'air' AND a.lat IS NOT NULL THEN
+    lat := a.lat; lon := a.lon; since := a.seen_at;
+    IF a.seen_at > now() - interval '30 minutes' THEN place_id := NULL; source := 'live';
+    ELSE place_id := crm_private.fleet_nearest_place(a.lat, a.lon, 60); source := 'lost'; END IF;   -- old "in the air": last seen, not live
+    RETURN;
+  END IF;
   IF a.state = 'ground' AND a.place_id IS NOT NULL THEN
     SELECT * INTO p FROM public.fleet_place WHERE id = a.place_id;
     lat := p.lat; lon := p.lon; place_id := p.id; source := 'parked'; since := a.place_since; RETURN;
@@ -228,7 +239,7 @@ END $$;
 -- 3. Service functions (crm-fleet Edge Function, pg_cron)
 -- =====================================================================================================================
 
--- Is a sweep due? The morning job runs once a day (skipped if a check ran in the last 20 h); Refresh runs now. Both within the daily call budget.
+-- Is a sweep due? The morning job runs once a day (skipped only if a check ran in the last 2 h); Refresh runs now. Both within the daily call budget.
 -- p_calls: a one-off check of a few calls ("check this area now"): budget only, no schedule.
 DROP FUNCTION IF EXISTS public.svc_fleet_plan(boolean);
 CREATE OR REPLACE FUNCTION public.svc_fleet_plan(p_force boolean DEFAULT false, p_calls int DEFAULT NULL) RETURNS jsonb
@@ -244,7 +255,7 @@ BEGIN
     WHEN p_calls IS NOT NULL THEN CASE WHEN NOT s.enabled THEN 'paused' WHEN left_ < n THEN 'daily budget used' END
     WHEN NOT s.enabled THEN 'paused'
     WHEN left_ < n THEN 'daily budget used'
-    WHEN NOT p_force AND s.last_sweep_at > now() - interval '20 hours' THEN 'already checked today'
+    WHEN NOT p_force AND s.last_sweep_at > now() - interval '2 hours' THEN 'checked in the last 2 hours'
     WHEN s.sweep_pending_since > now() - interval '3 minutes' THEN 'sweep running'
     ELSE NULL END;
   IF reason IS NULL AND p_calls IS NULL THEN UPDATE public.fleet_settings SET sweep_pending_since = now() WHERE id; END IF;
@@ -306,6 +317,11 @@ BEGIN
        WHERE id = (SELECT id FROM public.fleet_flight WHERE aircraft_id = a.id AND on_at IS NULL ORDER BY off_at DESC LIMIT 1);
     END IF;
 
+    IF new_state = 'ground' AND a.place_id IS NOT NULL THEN
+      INSERT INTO public.fleet_sighting (aircraft_id, day, place_id) VALUES (a.id, (seen AT TIME ZONE 'Asia/Kolkata')::date, a.place_id)
+      ON CONFLICT (aircraft_id, day) DO UPDATE SET place_id = EXCLUDED.place_id;
+    END IF;
+
     UPDATE public.fleet_aircraft SET state = new_state, lat = plat, lon = plon, alt_ft = alt, gs_kt = gs,
       track = CASE WHEN (it ->> 'track') ~ '^[0-9.]+$' THEN round((it ->> 'track')::numeric)::int END,
       callsign = nullif(btrim(it ->> 'flight'), ''), seen_at = seen, place_id = a.place_id, place_since = a.place_since,
@@ -360,11 +376,14 @@ BEGIN
     SELECT f.aircraft_id, f.to_place_id AS place_id,
            coalesce(lead(f.off_at) OVER (PARTITION BY f.aircraft_id ORDER BY f.off_at), now()) - f.on_at AS stay
       FROM public.fleet_flight f WHERE f.on_at > now() - interval '120 days' AND f.ended = 'landed' AND f.to_place_id IS NOT NULL),
+  votes AS (                                   -- a night after a landing, or a day it was seen parked there, is one vote
+    SELECT aircraft_id, place_id, 1 AS v FROM stays WHERE stay >= interval '8 hours'
+    UNION ALL
+    SELECT aircraft_id, place_id, 1 FROM public.fleet_sighting WHERE day > current_date - 120),
   best AS (
     SELECT DISTINCT ON (aircraft_id) aircraft_id, place_id, nights FROM (
-      SELECT aircraft_id, place_id, count(*) FILTER (WHERE stay >= interval '8 hours') AS nights, count(*) AS visits
-        FROM stays GROUP BY 1, 2) x
-     WHERE nights >= 2 ORDER BY aircraft_id, nights DESC, visits DESC)
+      SELECT aircraft_id, place_id, sum(v)::int AS nights FROM votes GROUP BY 1, 2) x
+     WHERE nights >= 2 ORDER BY aircraft_id, nights DESC)
   UPDATE public.fleet_aircraft a SET home_place_id = b.place_id, home_source = 'learned', home_nights = b.nights
     FROM best b WHERE a.id = b.aircraft_id AND coalesce(a.home_source, '') <> 'desk';
   -- nothing learned yet: the main airport of the operator's city
@@ -426,14 +445,13 @@ BEGIN
                jsonb_build_object('name', o.name, 'aop', o.aop_no, 'until', o.aop_valid_until, 'expired', o.aop_valid_until < current_date) AS d
           FROM public.fleet_operator o WHERE o.aop_valid_until < current_date + 120
         UNION ALL
-        -- landed away from base in the last 18 h: likely to fly back empty
-        SELECT 0, 'empty_leg', a.operator_id, a.id, f.on_at,
+        -- seen parked far from its learned base in the last 18 h: likely to fly back empty
+        SELECT 0, 'empty_leg', a.operator_id, a.id, a.seen_at,
                jsonb_build_object('reg', a.reg, 'model', a.model, 'cls', a.class, 'seats', a.seats, 'at', tp.name, 'at_city', tp.city,
                  'home', hp.name, 'home_city', hp.city, 'km', round(crm_private.fleet_km(tp.lat, tp.lon, hp.lat, hp.lon)))
           FROM public.fleet_aircraft a
-          JOIN LATERAL (SELECT * FROM public.fleet_flight f WHERE f.aircraft_id = a.id AND f.ended = 'landed' ORDER BY f.on_at DESC LIMIT 1) f ON true
-          JOIN public.fleet_place tp ON tp.id = f.to_place_id JOIN public.fleet_place hp ON hp.id = a.home_place_id
-         WHERE a.state = 'ground' AND f.on_at > now() - interval '18 hours' AND a.home_source = 'learned'
+          JOIN public.fleet_place tp ON tp.id = a.place_id JOIN public.fleet_place hp ON hp.id = a.home_place_id
+         WHERE a.state = 'ground' AND a.seen_at > now() - interval '18 hours' AND a.home_source IN ('learned', 'desk')
            AND crm_private.fleet_km(tp.lat, tp.lon, hp.lat, hp.lon) > 150 AND a.seats_note IS NULL
       ) x), '[]'),
     'can_manage', crm_private.fleet_can_manage());

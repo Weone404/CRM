@@ -12,14 +12,14 @@ import { fleetFn } from './fleet/parts';
 import Icon from './icons';
 import { useRoute, navigate, setParams } from '../utils/route';
 import FleetMap from './fleet/FleetMap';
-import { CLASSES, TONE, whereOf, mapPos, isSpecial, ago, classLabel } from './fleet/kit';
+import { CLASSES, TONE, whereOf, mapPos, isSpecial, isLive, ago, classLabel } from './fleet/kit';
 import './fleet/fleet.css';
 
 const AircraftSheet = lazy(() => import('./fleet/AircraftSheet'));
 const FindSheet = lazy(() => import('./fleet/FindSheet'));
 const SettingsSheet = lazy(() => import('./fleet/SettingsSheet'));
 
-const STATUS = [['all', 'All'], ['air', 'Flying'], ['ground', 'Parked'], ['lost', 'Out of coverage'], ['desk', 'Confirmed'], ['unseen', 'Not seen yet']];
+const STATUS = [['all', 'All'], ['air', 'Flying'], ['ground', 'Parked'], ['lost', 'Last seen flying'], ['desk', 'Confirmed'], ['unseen', 'Not seen yet']];
 const SEATS = [0, 4, 6, 8, 12];
 const ORDER = { air: 0, desk: 1, ground: 2, lost: 3, unseen: 4 };
 const PAGE = 60;
@@ -78,7 +78,7 @@ export default function Fleet({ access }) {
     for (const a of all) {
       if (!special && isSpecial(a)) continue;
       c.total++;
-      if (a.st === 'air') c.air++;
+      if (isLive(a, now)) c.air++;
       if (a.st === 'ground') c.ground++;
       if (a.seen && now - a.seen < 86400) c.today++;
     }
