@@ -21,6 +21,19 @@ export async function fleetFn(body) {
   } finally { clearTimeout(t); }
 }
 
+// Live check of one area (1 call of the daily budget), at most once per 30 minutes per ~100 km square on this device,
+// so opening Find from a lead or picking a nearby place refreshes positions by itself without burning the budget.
+const AREA_KEY = 'fleet.areaChecks.v1';
+export async function liveCheck(lat, lon, { force = false } = {}) {
+  const k = `${Math.round(lat)},${Math.round(lon)}`;
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem(AREA_KEY)) || {}; } catch { /* ignore */ }
+  if (!force && seen[k] && Date.now() - seen[k] < 30 * 60e3) return { fresh: true };
+  const r = await fleetFn({ job: 'area', lat, lon });
+  if (!r?.skipped) { seen[k] = Date.now(); for (const x of Object.keys(seen)) if (Date.now() - seen[x] > 86400e3) delete seen[x];
+    try { localStorage.setItem(AREA_KEY, JSON.stringify(seen)); } catch { /* ignore */ } }
+  return r;
+}
+
 // Right-hand drawer on laptops, bottom sheet on phones. Esc / outside tap closes.
 export function Sheet({ onClose, head, children, label }) {
   const ref = useRef(null);
@@ -40,10 +53,10 @@ export function CloseX({ onClick }) {
 }
 
 // Airport / heliport / city search. value: {code, name, city, ...} or null.
-const placeLabel = (p) => (!p ? '' : p.kind === 'locality' ? [p.name, p.city].filter(Boolean).join(', ') : p.city ? `${p.city} · ${p.code || p.ident}` : p.name);
+const placeLabel = (p) => (!p ? '' : p.kind === 'locality' ? [p.name, p.city || p.area || p.state].filter(Boolean).join(', ') : p.city ? `${p.city} · ${p.code || p.ident}` : p.name);
 
 // Airports and helipads from our list; with `localities` it also finds any neighbourhood or town in India (OpenStreetMap),
-// and a picked locality carries its nearest airport and helipad (api_fleet_nearest).
+// (GeoNames list in the database), and a picked locality carries its nearest airport and helipad (api_fleet_nearest).
 export function PlacePicker({ value, onChange, placeholder = 'City or airport', autoFocus, label, localities = false }) {
   const [q, setQ] = useState(value ? placeLabel(value) : '');
   const [list, setList] = useState([]);
@@ -63,9 +76,9 @@ export function PlacePicker({ value, onChange, placeholder = 'City or airport', 
       // localities: only when our airports don't already answer it well, and only after typing stops
       if (localities && term.length >= 3 && (r || []).length < 3) {
         setGeo(undefined);
-        fleetFn({ job: 'geo', q: term }).then((g) => { if (my === seq.current) setGeo(g?.places || []); }, () => { if (my === seq.current) setGeo([]); });
+        rpc('api_fleet_area_search', { p_q: term, p_limit: 6 }).then((g) => { if (my === seq.current) setGeo(g || []); }, () => { if (my === seq.current) setGeo([]); });
       } else setGeo(null);
-    }, () => {}), localities ? 350 : 160);
+    }, () => {}), localities ? 250 : 160);
     return () => clearTimeout(t);
   }, [q, open, localities]);
   const geoList = Array.isArray(geo) ? geo.map((g) => ({ ...g, kind: 'locality', ident: `geo:${g.lat},${g.lon}` })) : [];

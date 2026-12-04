@@ -280,11 +280,16 @@ SET ROLE authenticated; SELECT pg_temp.as_('b');
 SELECT pg_temp.ok((SELECT (x ->> 'f30')::int >= 1 FROM jsonb_array_elements(public.api_fleet_board() -> 'aircraft') x WHERE x ->> 'reg' = 'VT-CVV')
   AND (SELECT x ? 'ph' FROM jsonb_array_elements(public.api_fleet_board() -> 'operators') x LIMIT 1), 'F116 board carries flights in 30 days and operator phone (CSV)');
 RESET ROLE;
-SET ROLE service_role;
-SELECT public.svc_fleet_geo_put('Kamla Nagar ', '[{"name": "Kamla Nagar", "lat": 28.68, "lon": 77.2}]');
-SELECT pg_temp.ok((SELECT public.svc_fleet_geo_get('kamla nagar') -> 0 ->> 'name') = 'Kamla Nagar', 'F117 locality cache is case and space insensitive');
+INSERT INTO public.fleet_area VALUES (1, 'Kamla Nagar', 'Kamlanagar', 'Central Delhi', 'Delhi', 'PPLX', 0, 28.6807, 77.2040),
+  (2, 'Kamla Nagar', NULL, 'Agra', 'Uttar Pradesh', 'PPLX', 0, 27.2167, 78.0167), (3, 'Mumbai', 'Bombay', 'Mumbai', 'Maharashtra', 'PPLA', 12691836, 19.07, 72.88),
+  (4, 'Phata', NULL, 'Rudraprayag', 'Uttarakhand', 'PPL', 0, 30.57, 79.04);
+SET ROLE authenticated; SELECT pg_temp.as_('b');
+SELECT pg_temp.ok((SELECT jsonb_array_length(r) = 2 AND r -> 0 ->> 'name' = 'Kamla Nagar' AND r -> 0 ? 'lat' FROM (SELECT public.api_fleet_area_search(' Kamla  nagar ') r) x),
+  'F117 area search: Kamla Nagar (both), spaces and case ignored');
+SELECT pg_temp.ok((SELECT public.api_fleet_area_search('bombay') -> 0 ->> 'name') = 'Mumbai' AND (SELECT public.api_fleet_area_search('nagar') -> 0 ->> 'name') = 'Kamla Nagar'
+  AND (SELECT public.api_fleet_area_search('ka')) = '[]', 'F118 area search: old names, word starts, needs 3 letters');
 RESET ROLE;
-SELECT pg_temp.fails('SET ROLE authenticated; SELECT public.svc_fleet_geo_get(''x'')', '%permission denied%', 'F118 the locality cache is for the Edge Function only');
+SELECT pg_temp.fails('SET ROLE anon; SELECT public.api_fleet_area_search(''kamla'')', '%permission denied%', 'F119 area search needs Fleet access');
 RESET ROLE;
 
 -- ---------------------------------------------------------------- list update
