@@ -570,6 +570,115 @@ await bar.getByRole('button', { name: 'More' }).click();
 const sheet = page.getByRole('dialog', { name: 'More' });
 ok(/GROWTH|SETUP/i.test(await sheet.innerText()), 'A12 phone: More sheet is grouped');
 ok(errors.length === 0, `A13 no page errors${errors.length ? ': ' + errors.slice(0, 2).join(' | ') : ''}`);
+
+// ---------------------------------------------------------------- MEBAA (159): needs MEBAA_PG (stub + 159 + 159b, employee Test Admin)
+if (process.env.MEBAA_PG) {
+  const { execFileSync } = await import('node:child_process');
+  const sql = (q) => execFileSync('psql', ['-h', process.env.PGSOCK || '/tmp/pg', '-p', '5499', '-U', 'postgres', '-d', process.env.MEBAA_PG, '-X', '-q', '-t', '-A', '-c', q], { encoding: 'utf8' }).trim();
+  const mbErrors = [];
+  page.on('pageerror', (e) => mbErrors.push(String(e)));
+  const fresh = async (hash) => { await page.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.includes('api_mebaa')) sessionStorage.removeItem(k); localStorage.removeItem('mebaa.board.v1'); localStorage.removeItem('mebaa.queue.v1'); });
+    await page.goto(`${APP}${hash}`); await page.reload(); await page.waitForTimeout(1200); };
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await mode('mebaa=off');
+  await fresh('#/home');
+  ok(!/MEBAA/.test(await nav.innerText()), 'MB01 without access the MEBAA section is hidden');
+  await mode('mebaa=on');
+  await fresh('#/home');
+  ok(/GROWTH[\s\S]*MEBAA[\s\S]*SETUP/i.test(await nav.innerText()), 'MB02 with access: Growth > MEBAA in the sidebar');
+  await nav.getByRole('button', { name: /^MEBAA/ }).click();
+  await page.getByText('MEBAA Show 2026 · DWC Dubai · 8–10 Dec').waitFor({ timeout: 10000 });
+  b = await body();
+  ok(page.url().endsWith('#/mebaa') && /128\s*To email/.test(b) && /Priority A emails[\s\S]*still need an email address/.test(b), 'MB03 Overview: 128 to email, priority A card');
+  await page.screenshot({ path: '/tmp/mebaa_overview.png', fullPage: true });
+
+  await page.getByRole('radio', { name: 'Companies' }).click(); await page.waitForTimeout(500);
+  ok(page.url().includes('#/mebaa/companies') && await page.locator('.mb-list > .mb-row').count() === 128, 'MB04 Companies: all 128 listed');
+  await page.getByRole('button', { name: /^Send today/ }).click(); await page.waitForTimeout(300);
+  ok(await page.locator('.mb-list > .mb-row').count() === 36, 'MB05 "Send today" chip: 36 priority A');
+  await page.getByRole('button', { name: /^All/ }).click();
+  await page.getByLabel('Search companies').fill('gulfstr'); await page.waitForTimeout(500);
+  ok(await page.locator('.mb-list > .mb-row').count() === 1, 'MB06 search finds Gulfstream');
+  await page.screenshot({ path: '/tmp/mebaa_companies.png', fullPage: true });
+  await page.locator('.mb-list > .mb-row').first().click();
+  const sh = page.getByRole('dialog', { name: 'Gulfstream Aerospace' });
+  await sh.waitFor(); await page.waitForTimeout(700);
+  ok(/Dear Gulfstream Aerospace Team/.test(await sh.innerText()) && /Missing: add one to send/.test(await sh.innerText()), 'MB07 company sheet: the email text, missing address flagged');
+  await sh.getByRole('button', { name: 'Edit' }).first().click();
+  await sh.getByLabel('Email').fill('Sales@Gulfstream.com'); await sh.getByRole('button', { name: 'Save' }).click(); await page.waitForTimeout(900);
+  ok(/sales@gulfstream\.com/.test(await sh.innerText()) && sql("SELECT contact_email FROM mebaa_companies WHERE list_no = 1") === 'sales@gulfstream.com', 'MB08 contact saved (lower-case)');
+  await page.screenshot({ path: '/tmp/mebaa_sheet.png', fullPage: false });
+  await sh.getByRole('button', { name: 'Send now' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Send' }).click(); await page.waitForTimeout(1200);
+  ok(sql("SELECT stage || '/' || (followup1_due - first_sent_at::date) FROM mebaa_companies WHERE list_no = 1") === 'emailed/3' && await sh.getByRole('button', { name: 'Send now' }).count() === 0,
+    'MB09 Send now: emailed, follow-up in 3 days, the button is gone (cannot send twice)');
+  ok(/Emailed/.test(await sh.innerText()) && /First email/.test(await sh.innerText()), 'MB10 history shows the first email');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  ok(await page.getByRole('dialog', { name: 'Gulfstream Aerospace' }).count() === 0, 'MB11 Esc closes the sheet');
+
+  await page.goto(`${APP}#/mebaa/meetings`); await page.waitForTimeout(700);
+  const addMeeting = async (q, time) => {
+    await page.getByRole('button', { name: 'Add meeting' }).first().click();
+    const d = page.getByRole('dialog', { name: 'Add meeting' }); await d.waitFor();
+    await d.getByPlaceholder('Search a company').fill(q); await d.locator('.mb-list .mb-row').first().click();
+    await d.getByLabel('Time (Dubai)').fill(time);
+    await d.getByRole('button', { name: 'Book meeting' }).click(); await page.waitForTimeout(900);
+  };
+  await addMeeting('pilatus', '10:00');
+  ok(/Pilatus Aircraft/.test(await body()) && sql("SELECT stage FROM mebaa_companies WHERE list_no = 4") === 'meeting', 'MB12 meeting booked on 8 Dec; company moves to Meeting');
+  await addMeeting('daher', '10:10');
+  const clash = page.getByRole('alertdialog');
+  ok(await clash.count() === 1 && /overlaps with Pilatus Aircraft/.test(await clash.innerText()), 'MB13 an overlap asks first');
+  await clash.getByRole('button', { name: 'Book anyway' }).click(); await page.waitForTimeout(1000);
+  ok(sql("SELECT count(*) FROM mebaa_meetings WHERE meet_date = '2026-12-08'") === '2', 'MB14 "Book anyway" books it');
+  await page.screenshot({ path: '/tmp/mebaa_meetings.png', fullPage: true });
+
+  await page.goto(`${APP}#/mebaa/pipeline`); await page.waitForTimeout(700);
+  ok(await page.locator('.mb-col').count() === 7, 'MB15 Pipeline: a column per stage on a laptop');
+  await page.locator('.mb-col-card', { hasText: 'Gulfstream Aerospace' }).dragTo(page.locator('.mb-col').nth(2), { targetPosition: { x: 40, y: 20 } }); await page.waitForTimeout(1000);
+  ok(sql("SELECT stage FROM mebaa_companies WHERE list_no = 1") === 'replied', 'MB16 drag a card to change its stage');
+  await page.screenshot({ path: '/tmp/mebaa_pipeline.png', fullPage: true });
+
+  await page.goto(`${APP}#/mebaa/settings`); await page.waitForTimeout(900);
+  await page.getByLabel('Mailbox address').fill('nitin@weoneaviation.in'); await page.getByLabel('Password').fill('stub-pass-4321');
+  await page.getByRole('button', { name: 'Save mailbox' }).click(); await page.waitForTimeout(900);
+  ok(sql("SELECT value->>'username' FROM mebaa_settings WHERE key = 'sender'") === 'nitin@weoneaviation.in' && /ends …4321/.test(await body()), 'MB17 mailbox saved, password shown as last 4 only');
+  await page.getByRole('button', { name: 'Check now' }).click(); await page.waitForTimeout(800);
+  ok(/Connected: stub can send/.test(await body()), 'MB18 Check now reports the mailbox state');
+  await page.getByLabel('Mailbox address').fill('partnership@weoneaviation.in'); await page.getByRole('button', { name: 'Save mailbox' }).click(); await page.waitForTimeout(900);
+  ok(/belongs to FlightBridge/.test(await body()), 'MB19 the FlightBridge mailbox is refused');
+  await page.screenshot({ path: '/tmp/mebaa_settings.png', fullPage: true });
+
+  // offline at the show: a note waits on the phone, then syncs
+  await page.goto(`${APP}#/mebaa/companies`); await page.waitForTimeout(800);
+  await page.getByLabel('Search companies').fill('textron aviation'); await page.waitForTimeout(500);
+  await page.locator('.mb-list > .mb-row').first().click(); const tx = page.getByRole('dialog', { name: 'Textron Aviation' }); await tx.waitFor(); await page.waitForTimeout(600);
+  await ctx.setOffline(true);
+  await tx.getByPlaceholder('What did they say? Who did you meet?').fill('Met at stand, send proposal');
+  await tx.getByRole('button', { name: 'Add note' }).click(); await page.waitForTimeout(700);
+  ok(/waiting to sync/.test(await tx.innerText()) && /1 waiting to sync/.test(await body()), 'MB20 offline: the note is kept on the phone');
+  await ctx.setOffline(false); await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  await page.getByRole('button', { name: 'Refresh' }).click(); await page.waitForTimeout(1500);
+  ok(sql("SELECT count(*) FROM mebaa_notes n JOIN mebaa_companies c ON c.id = n.company_id WHERE c.list_no = 3") === '1' && !/waiting to sync/.test(await body()), 'MB21 back online: the note syncs');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const h of ['#/mebaa', '#/mebaa/companies', '#/mebaa/pipeline', '#/mebaa/meetings', '#/mebaa/followups', '#/mebaa/settings']) {
+    await page.goto(`${APP}${h}`); await page.waitForTimeout(900);
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `MB22 fits a phone screen: ${h}`);
+    if (h === '#/mebaa' || h === '#/mebaa/meetings') await page.screenshot({ path: `/tmp/mebaa_phone_${h.split('/').pop()}.png`, fullPage: true });
+  }
+  const tiny = await page.evaluate(() => [...document.querySelectorAll('.mb button, .mb input, .mb select')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 44; }).map((e) => (e.innerText || e.getAttribute('aria-label') || e.type).slice(0, 20)));
+  ok(tiny.length === 0, `MB23 phone: every MEBAA control is at least 44 px tall${tiny.length ? ': ' + tiny.join(', ') : ''}`);
+  await page.goto(`${APP}#/mebaa/companies`); await page.waitForTimeout(700); await page.locator('.mb-list > .mb-row').first().click(); await page.waitForTimeout(700);
+  ok(await page.evaluate(() => { const s = document.querySelector('.mb-sheet'); const r = s.getBoundingClientRect(); return Math.abs(r.bottom - window.innerHeight) < 2 && r.width >= window.innerWidth - 1; }), 'MB24 phone: the company sheet is a bottom sheet');
+  await page.screenshot({ path: '/tmp/mebaa_phone_sheet.png' });
+  await page.keyboard.press('Escape');
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'More' }).click();
+  ok(/GROWTH[\s\S]*MEBAA/i.test(await page.getByRole('dialog', { name: 'More' }).innerText()), 'MB25 phone: MEBAA in the More sheet under Growth');
+  await page.keyboard.press('Escape');
+  ok(mbErrors.length === 0, `MB26 no page errors in MEBAA${mbErrors.length ? ': ' + mbErrors.slice(0, 2).join(' | ') : ''}`);
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
 await browser.close();
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');
 process.exit(failed ? 1 : 0);
