@@ -3,7 +3,7 @@
 ## What changed for people using the CRM
 
 - **Home** is the start page: leads this week, leads not contacted yet, follow-ups due, Google clicks (for people with ADS access), one "Needs your attention" list, and folded details.
-- **Grouped sidebar** on laptops (1024 px and wider): Home, People (Leads, Students, Tasks, Team, Attendance), Growth (Google, Content, Meta Ads, Amazon, FlightBridge AI), Setup (Settings, Policy Docs, My Profile, My Leave, Account). Phones and tablets keep the bottom bar, starting with Home; the "More" sheet uses the same groups. Old links keep working, `#/academy` included.
+- **Grouped sidebar** on laptops (1024 px and wider): Home, People (Leads, Students, Tasks, Team, Attendance), Growth (Google, Content, Meta Ads, WhatsApp, Fleet, MEBAA, Amazon, FlightBridge AI), Setup (Settings, Policy Docs, My Profile, My Leave, Account). Phones and tablets keep the bottom bar, starting with Home; the "More" sheet uses the same groups. Old links keep working, `#/academy` included.
 - **Signal indicator** in the top bar: Fast / Slow / Very slow / Weak internet / CRM not responding / Offline. Tap it for details: your internet, how fast the CRM server answers, the last refresh, and a "Check again" button.
 - **Calm look**: the colour wash behind the app is gone (flat light grey), and the accent blue is #0A63CE, which has enough contrast on white for text.
 
@@ -77,6 +77,7 @@ How the page is built:
 - **Saving and removing use the modules' existing functions:** `api_ads_settings_save` and `api_ads_secret_delete`, `api_amz_settings_save`, `api_ads_site_settings_save`, `ai_integration_set`, `ai_integration_toggle` and `ai_integration_delete`, FlightBridge's `/integrations` routes, and `api_amz_smtp`. Their checks and logs are unchanged.
 - **Migration 111 adds only two functions:**
   - `api_vault_overview()`: read-only, Admin only. It returns statuses, last tests and the merged activity log.
+  - **Where it lives now:** `api_vault_overview()` is wrapped again in `159_mebaa.sql` (MEBAA mailbox password, `mebaa` key); the version before it is kept as `api_vault_overview_pre159()`. Any future change must start from the 159 version (or wrap it the same way), or the MEBAA entry will be lost. `159_mebaa_down.sql` puts the previous version back.
   - `api_vault_amz_remove(name)`: Amazon keys had no Remove before.
 - **Rollback:** `111_crm_vault_down.sql` drops those functions and touches no key.
 - **Tests per group:**

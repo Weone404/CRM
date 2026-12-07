@@ -225,6 +225,44 @@ http.createServer((req, res) => {
       } catch (e) { return send(res, 400, { code: 'PT400', message: String(e.stderr || e.message).split('\n').find((l) => l.includes('ERROR'))?.replace(/^.*ERROR:\s*/, '') || 'error' }); }
     });
   }
+  // MEBAA (159): with MEBAA_PG=<database> the api_mebaa_* calls run on a local Postgres that has 159 + 159b applied (signed in as Admin).
+  // mode.mebaa=off answers "no access" (section hidden). PGSOCK: the Postgres socket folder (default /tmp/pg).
+  if (u.pathname === '/rest/v1/rpc/api_mebaa_access' && mode.mebaa === 'off') return send(res, 200, { can_view: false, can_manage: false, is_admin: false });
+  const mbPsql = (expr, who = 'authenticated') => execFileSync('psql', ['-h', process.env.PGSOCK || '/tmp/pg', '-p', '5499', '-U', 'postgres', '-d', process.env.MEBAA_PG, '-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1', '-c',
+    `SET ROLE ${who}; SELECT ${expr} FROM (SELECT set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-00000000000a', false)) _c;`], { encoding: 'utf8' }).trim();
+  const mbLit = (v) => (v === null || v === undefined ? 'NULL' : typeof v === 'object' ? `$q$${JSON.stringify(v)}$q$::jsonb` : typeof v === 'number' || typeof v === 'boolean' ? String(v) : `$q$${v}$q$`);
+  if (process.env.MEBAA_PG && u.pathname.startsWith('/rest/v1/rpc/api_mebaa_')) {
+    let body = ''; req.on('data', (c) => { body += c; });
+    return req.on('end', () => {
+      const fn = u.pathname.split('/').pop(); const args = JSON.parse(body || '{}'); calls.push({ fn, args });
+      const named = Object.entries(args).map(([k, v]) => `${k} => ${mbLit(v)}`).join(', ');
+      try {
+        const last = mbPsql(`public.${fn}(${named})`);
+        return send(res, 200, last === '' ? null : JSON.parse(last));
+      } catch (e) {
+        const line = String(e.stderr || e.message).split('\n').find((l) => l.includes('ERROR')) || 'error';
+        return send(res, 400, { code: /overlaps|changed this company|already gone|right now/.test(line) ? 'PT409' : 'PT400', message: line.replace(/^.*ERROR:\s*/, '') });
+      }
+    });
+  }
+  // crm-mebaa: sending is simulated (claim + finish run on the same database, nothing leaves the machine).
+  if (u.pathname === '/functions/v1/crm-mebaa') {
+    let body = ''; req.on('data', (c) => { body += c; });
+    return req.on('end', () => {
+      const j = JSON.parse(body || '{}'); calls.push({ fn: `crm-mebaa:${j.action}`, args: j });
+      if (j.action === 'check') return send(res, 200, { ok: true, sent_folder: 'INBOX.Sent', detail: 'Connected: stub can send and read replies. Sent copies go to "INBOX.Sent".' });
+      if (j.action === 'test') return send(res, 200, { ok: true, warning: null });
+      if (j.action === 'check_replies') return send(res, 200, { done: true, total: 0, next: null, found: 0 });
+      if (j.action === 'send' && process.env.MEBAA_PG) {
+        try {
+          const c = JSON.parse(mbPsql(`public.svc_mebaa_claim(${Number(j.company_id)}, $q$${j.kind}$q$, NULL)`, 'service_role'));
+          const row = JSON.parse(mbPsql(`public.svc_mebaa_finish($q$${c.log_id}$q$::uuid, true, $q$<stub-${c.log_id}@weoneaviation.in>$q$)`, 'service_role'));
+          return send(res, 200, { ok: true, warning: null, company: row });
+        } catch (e) { return send(res, 422, { detail: (String(e.stderr || e.message).split('\n').find((l) => l.includes('ERROR')) || 'error').replace(/^.*ERROR:\s*/, '') }); }
+      }
+      return send(res, 400, { detail: 'Unknown action' });
+    });
+  }
   if (u.pathname === '/functions/v1/crm-fleet') {
     let body = ''; req.on('data', (c) => { body += c; });
     return req.on('end', () => {

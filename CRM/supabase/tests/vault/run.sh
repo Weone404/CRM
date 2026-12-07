@@ -12,10 +12,15 @@ AMZ="072_amazon_module 073_amazon_seed 075_amazon_dispatch 076_amazon_product_ed
 FILES="../amazon/00_supabase_stub.sql ../ads/01_ads_stub.sql 05_vault_stub.sql"
 for m in $ADS $AMZ; do FILES="$FILES $M/$m.sql"; done
 FILES="$FILES $M/111_crm_vault.sql $M/111_crm_vault.sql"     # twice: must be re-runnable
+FILES="$FILES $M/159_mebaa.sql $M/159_mebaa.sql"             # MEBAA wraps the overview (also re-runnable)
 for f in $FILES; do
   psql -q -X -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "FAILED applying $f"; psql -X -v ON_ERROR_STOP=1 -d $DB -f "$f" 2>&1 | grep -m3 ERROR; exit 1; }
 done
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 10_vault_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL VAULT" | sed 's/^.*NOTICE:  //'
+psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 20_vault_mebaa_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL VAULT" | sed 's/^.*NOTICE:  //'
+psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/159_mebaa_down.sql >/dev/null 2>&1 \
+  && psql -q -X -t -A -d $DB -c "SELECT to_regprocedure('public.api_vault_overview_pre159()') IS NULL AND (SELECT prosrc NOT LIKE '%mebaa%' FROM pg_proc WHERE oid = 'public.api_vault_overview()'::regprocedure)" | grep -q "^t$" \
+  && echo "PASS VR-MB 159 rollback puts the previous overview back" || echo "FAIL VR-MB 159 rollback"
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/111_crm_vault_down.sql >/dev/null 2>&1 \
   && psql -q -X -t -A -d $DB -c "SELECT to_regprocedure('public.api_vault_overview()') IS NULL AND (SELECT count(*) FROM vault.secrets) > 0" | grep -q "^t$" \
   && psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/111_crm_vault.sql >/dev/null 2>&1 \
