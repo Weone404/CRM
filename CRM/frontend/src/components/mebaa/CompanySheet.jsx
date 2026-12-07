@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react';
 import { confirmDialog } from '../ui/dialogs';
 import { showToast } from '../../utils/toast';
 import Icon from '../icons';
+import AppleSelect from '../ui/AppleSelect';
 import { Sheet, Pill, StagePill, Fold, Field, Toggle } from './ui';
-import { rpc, mebaaFn, saveOrQueue, friendly, STAGES, KIND, dayLabel, timeLabel, when, dueFollowup, canFirst } from './kit';
+import { rpc, mebaaFn, saveOrQueue, friendly, STAGES, KIND, GROUPS, industryMap, dayLabel, timeLabel, when, dueFollowup, canFirst } from './kit';
 
 export default function CompanySheet({ id, rev, board, access, onClose, onChanged, onAddMeeting, onEditMeeting }) {
   const base = board?.companies?.find((c) => c.id === id);
@@ -65,12 +66,24 @@ export default function CompanySheet({ id, rev, board, access, onClose, onChange
     } catch (e) { showToast(friendly(e), 'error'); } finally { setBusy(''); }
   };
 
+  // Fresh email from the industry template: opens the editor with it, nothing is saved until Save.
+  const loadTemplate = async () => {
+    setBusy('draft');
+    try {
+      const d = await rpc('api_mebaa_draft', { p_id: id });
+      setEmail({ subject: d.subject, body: d.body });
+      showToast(`Template for ${inds.get(d.industry)?.label || 'this industry'} loaded. Check it, then Save.`, 'info');
+    } catch (e) { showToast(friendly(e), 'error'); } finally { setBusy(''); }
+  };
+
+  const inds = industryMap(board);
+  const ind = inds.get(cur.industry);
   const due = dueFollowup(cur);
   const sentFirst = !!cur.first_sent_at;
   const meetings = c?.meetings || (board?.meetings || []).filter((m) => m.company_id === id);
 
   return (
-    <Sheet onClose={onClose} title={cur.company} sub={`${cur.category || ''}${cur.tier ? ` · ${cur.tier.replace(/^[A-D] – /, '')}` : ''}`} wide
+    <Sheet onClose={onClose} title={cur.company} sub={`${ind?.label || cur.category || ''}${cur.country ? ` · ${cur.country}` : ''}`} wide
       right={<StagePill stage={cur.stage} />}>
       {err && <div className="mb-banner" style={{ background: 'rgba(255,59,48,0.08)', borderColor: 'rgba(255,59,48,0.2)' }}><span>{err}</span></div>}
 
@@ -100,11 +113,32 @@ export default function CompanySheet({ id, rev, board, access, onClose, onChange
         <NextStep value={cur.next_step} onSave={(v) => patch({ next_step: v }, 'next step', 'Saved')} />
       </div>
 
+      {/* Industry and the India offer that goes with it */}
+      <div className="mb-card mb-card-pad">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="font-semibold">Industry & offer</div>
+          <AppleSelect variant="capsule" menuWidth={320} aria-label="Industry" value={cur.industry || ''} disabled={!!busy}
+            onChange={(e) => e.target.value && e.target.value !== cur.industry && patch({ industry: e.target.value }, 'industry', 'Industry saved')}>
+            {!cur.industry && <option value="">Choose</option>}
+            {GROUPS.map((g) => [...inds.values()].filter((i) => i.tier === g.tier).map((i) => <option key={i.key} value={i.key}>{i.label}</option>))}
+          </AppleSelect>
+        </div>
+        {cur.industry_checked === false && (
+          <div className="flex items-center justify-between gap-2 flex-wrap mt-2">
+            <div className="mb-note" style={{ color: '#B25000' }}>Guessed from the company name.{cur.website ? ' Check their website below.' : ''} Pick the right industry, or confirm this one.</div>
+            <button type="button" className="mb-btn mb-btn-sm mb-btn-soft" disabled={!!busy} onClick={() => patch({ industry: cur.industry }, 'industry', 'Industry confirmed')}>Looks right</button>
+          </div>
+        )}
+        {ind && <div className="text-[15px] mt-2">{ind.offer}</div>}
+        {ind && <div className="mb-note mt-1">{GROUPS.find((g) => g.tier === ind.tier)?.hint}{manage && !sentFirst ? ' · To rewrite the email for this industry, open Email and press “Use industry template”.' : ''}</div>}
+        {cur.website && <a href={cur.website} target="_blank" rel="noreferrer" className="text-[#0A63CE] text-[14px] break-all mt-1 inline-block">{cur.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a>}
+      </div>
+
       {/* Contact */}
       <div className="mb-card mb-card-pad">
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="font-semibold">Contact</div>
-          {!contact && <button type="button" className="mb-btn mb-btn-sm mb-btn-soft" onClick={() => setContact({ contact_name: cur.contact_name || '', contact_email: cur.contact_email || '', contact_phone: cur.contact_phone || '', stand: cur.stand || '' })}>Edit</button>}
+          {!contact && <button type="button" className="mb-btn mb-btn-sm mb-btn-soft" onClick={() => setContact({ contact_name: cur.contact_name || '', contact_email: cur.contact_email || '', contact_phone: cur.contact_phone || '', stand: cur.stand || '', country: cur.country || '', website: cur.website || '' })}>Edit</button>}
         </div>
         {contact ? (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -112,6 +146,8 @@ export default function CompanySheet({ id, rev, board, access, onClose, onChange
             <Field label="Email"><input className="mb-input" type="email" inputMode="email" value={contact.contact_email} onChange={(e) => setContact({ ...contact, contact_email: e.target.value })} autoComplete="off" /></Field>
             <Field label="Phone / WhatsApp"><input className="mb-input" type="tel" value={contact.contact_phone} onChange={(e) => setContact({ ...contact, contact_phone: e.target.value })} autoComplete="off" /></Field>
             <Field label="Stand at MEBAA"><input className="mb-input" value={contact.stand} onChange={(e) => setContact({ ...contact, stand: e.target.value })} placeholder="e.g. Hall 2, B14" autoComplete="off" /></Field>
+            <Field label="Country"><input className="mb-input" value={contact.country} onChange={(e) => setContact({ ...contact, country: e.target.value })} autoComplete="off" /></Field>
+            <Field label="Website"><input className="mb-input" type="url" inputMode="url" value={contact.website} onChange={(e) => setContact({ ...contact, website: e.target.value })} placeholder="https://" autoComplete="off" /></Field>
             <div className="sm:col-span-2 flex gap-2 justify-end">
               <button type="button" className="mb-btn mb-btn-plain" onClick={() => setContact(null)}>Cancel</button>
               <button type="button" className="mb-btn" disabled={!!busy} onClick={async () => { if (await patch(contact, 'contact', 'Contact saved')) setContact(null); }}>Save</button>
@@ -122,7 +158,8 @@ export default function CompanySheet({ id, rev, board, access, onClose, onChange
             <dt className="mb-note">Name</dt><dd>{cur.contact_name || '—'}</dd>
             <dt className="mb-note">Email</dt><dd className="break-all">{cur.contact_email ? <a href={`mailto:${cur.contact_email}`} className="text-[#0A63CE]">{cur.contact_email}</a> : <span className="text-[#B3261E]">Missing: add one to send</span>}</dd>
             <dt className="mb-note">Phone</dt><dd>{cur.contact_phone ? <a href={`tel:${cur.contact_phone.replace(/\s/g, '')}`} className="text-[#0A63CE]">{cur.contact_phone}</a> : '—'}</dd>
-            <dt className="mb-note">Stand</dt><dd>{cur.stand || '—'}</dd>
+            <dt className="mb-note">Stand</dt><dd>{cur.stand || '—'}{cur.exhibitor ? <span className="mb-note"> · official exhibitor</span> : null}</dd>
+            <dt className="mb-note">Country</dt><dd>{cur.country || '—'}</dd>
           </dl>
         )}
       </div>
@@ -145,6 +182,7 @@ export default function CompanySheet({ id, rev, board, access, onClose, onChange
             {manage && (
               <div className="flex flex-wrap gap-2">
                 {!sentFirst && <button type="button" className="mb-btn mb-btn-plain" disabled={!c} onClick={() => setEmail({ subject: cur.subject || '', body: c?.body || '' })}>Edit</button>}
+                {!sentFirst && <button type="button" className="mb-btn mb-btn-plain" disabled={!!busy} onClick={loadTemplate}>{busy === 'draft' ? 'Loading…' : 'Use industry template'}</button>}
                 {canFirst(cur) && <button type="button" className="mb-btn" disabled={!!busy} onClick={() => send('first')}>{busy === 'send' ? 'Sending…' : 'Send now'}</button>}
                 {due && <button type="button" className="mb-btn" disabled={!!busy} onClick={() => send(due)}>{busy === 'send' ? 'Sending…' : `Send ${KIND[due].toLowerCase()}`}</button>}
                 {sentFirst && !due && cur.contact_email && !cur.do_not_contact && <button type="button" className="mb-btn mb-btn-plain" disabled={!!busy} onClick={() => send('manual')}>Send again</button>}

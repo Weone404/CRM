@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { navigate, useRoute, setParams } from '../utils/route';
 import { showToast } from '../utils/toast';
 import { Segmented } from './ui/AppleControls';
+import AppleSelect from './ui/AppleSelect';
 import Icon from './icons';
 import { Pill, StagePill, Empty } from './mebaa/ui';
 import CompanySheet from './mebaa/CompanySheet';
@@ -13,7 +14,7 @@ import MeetingSheet from './mebaa/MeetingSheet';
 import SendRun from './mebaa/SendRun';
 import Settings from './mebaa/Settings';
 import {
-  rpc, mebaaFn, friendly, saveOrQueue, flushQueue, queued, loadCache, saveCache, STAGES, STAGE, CHIPS, KIND, SHOW_DAYS,
+  rpc, mebaaFn, friendly, saveOrQueue, flushQueue, queued, loadCache, saveCache, STAGES, STAGE, CHIPS, KIND, SHOW_DAYS, GROUPS, industryMap,
   isReplied, todayDubai, todayIst, nowDubaiHM, dayLabel, timeLabel, ago, dueFollowup, canFirst, toCsv, download,
 } from './mebaa/kit';
 import './mebaa/mebaa.css';
@@ -88,6 +89,7 @@ export default function Mebaa({ access: shellAccess }) {
   const companies = board?.companies || [];
   const meetings = board?.meetings || [];
   const byId = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
+  const inds = useMemo(() => industryMap(board), [board]);
   const followups = useMemo(() => companies.map((c) => ({ c, kind: dueFollowup(c, todayIst()) })).filter((x) => x.kind), [companies]);
   const dnc = companies.filter((c) => c.dnc_suggested && !c.do_not_contact);
   const throttle = Number(board?.settings?.throttle_seconds ?? 5);
@@ -120,12 +122,12 @@ export default function Mebaa({ access: shellAccess }) {
       {err && <div className="mb-banner mb-3"><span>{err}. Showing what this device saved last.</span></div>}
       <div className="overflow-x-auto -mx-1 px-1 mb-4"><div className="min-w-[560px] max-w-[760px]"><Segmented label="MEBAA views" options={VIEWS} value={view} onChange={(v) => go(v)} /></div></div>
 
-      {view === 'overview' && <Overview {...{ companies, meetings, followups, dnc, manage, byId, go, setOpenId, setMeeting, sendPriorityA, sendDue }} />}
-      {view === 'companies' && <Companies {...{ companies, manage, route, setOpenId, startRun }} />}
+      {view === 'overview' && <Overview {...{ companies, meetings, followups, dnc, manage, byId, inds, go, setOpenId, setMeeting, sendPriorityA, sendDue }} />}
+      {view === 'companies' && <Companies {...{ companies, inds, manage, route, setOpenId, startRun }} />}
       {view === 'pipeline' && <Pipeline {...{ companies, setOpenId, patchCompany }} />}
       {view === 'meetings' && <Meetings {...{ meetings, byId, route, setMeeting }} />}
       {view === 'followups' && <Followups {...{ followups, manage, setOpenId, startRun, sendDue }} />}
-      {view === 'settings' && <Settings access={access} onChanged={() => load({ quiet: true })} />}
+      {view === 'settings' && <Settings access={access} board={board} onChanged={() => load({ quiet: true })} />}
 
       {openId && <CompanySheet id={openId} rev={rev} board={board} access={access} onClose={() => setOpenId(null)}
         onChanged={(row) => patchCompany(row)} onAddMeeting={(c) => setMeeting({ company: c })} onEditMeeting={(m) => setMeeting({ meeting: { ...m, company_id: openId } })} />}
@@ -137,7 +139,7 @@ export default function Mebaa({ access: shellAccess }) {
 }
 
 // ---------------------------------------------------------------------------------------------------- Overview
-function Overview({ companies, meetings, followups, dnc, manage, byId, go, setOpenId, setMeeting, sendPriorityA, sendDue }) {
+function Overview({ companies, meetings, followups, dnc, manage, byId, inds, go, setOpenId, setMeeting, sendPriorityA, sendDue }) {
   const n = (s) => companies.filter((c) => c.stage === s).length;
   const booked = meetings.filter((m) => m.status === 'planned' || m.status === 'done').length;
   const tiles = [
@@ -210,27 +212,64 @@ function Overview({ companies, meetings, followups, dnc, manage, byId, go, setOp
         </div>
       </div>
       <div><button type="button" className="mb-btn mb-btn-soft" onClick={() => setMeeting({})}><Icon name="plus" size={16} />Add meeting</button></div>
+      <ByIndustry companies={companies} inds={inds} go={go} />
     </div>
   );
 }
 
+// Overview card: companies per group (Setup / Sell via us / Support / Relationship) and how far each group got.
+function ByIndustry({ companies, inds, go }) {
+  const tierOf = (c) => inds.get(c.industry)?.tier || c.tier;
+  const check = companies.filter((c) => c.industry_checked === false).length;
+  const rows = GROUPS.map((g) => {
+    const list = companies.filter((c) => tierOf(c) === g.tier);
+    const n = (f) => list.filter(f).length;
+    return { ...g, total: list.length, toEmail: n((c) => c.stage === 'to_email'), emailed: n((c) => c.stage === 'emailed'),
+      replied: n((c) => isReplied(c)), meetings: n((c) => ['meeting', 'proposal', 'signed'].includes(c.stage)) };
+  });
+  return (
+    <>
+      <div className="mb-section-title">By industry group</div>
+      <div className="mb-card">
+        <div className="mb-list" style={{ border: 0 }}>
+          {rows.map((r) => (
+            <button key={r.tier} type="button" className="mb-row" onClick={() => go('companies', { ind: `g:${r.tier[0]}` })}>
+              <div className="mb-row-main">
+                <div className="mb-row-title">{r.label} <span className="font-normal text-[#6C6C72] text-[13px]">· {r.total}</span></div>
+                <div className="mb-row-sub">{r.toEmail} to email · {r.emailed} emailed · {r.replied} replied · {r.meetings} meeting or later</div>
+              </div>
+              <Icon name="chevronRight" size={16} />
+            </button>
+          ))}
+        </div>
+      </div>
+      {check > 0 && <button type="button" className="mb-btn mb-btn-plain self-start" onClick={() => go('companies', { chip: 'check' })}>{check} industries to check</button>}
+    </>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------- Companies
-function Companies({ companies, manage, route, setOpenId, startRun }) {
+function Companies({ companies, inds, manage, route, setOpenId, startRun }) {
   const chip = CHIPS.some((c) => c.id === route.params.chip) ? route.params.chip : 'all';
   const stage = STAGE[route.params.stage] ? route.params.stage : '';
+  const ind = route.params.ind && (inds.has(route.params.ind) || /^g:[A-D]$/.test(route.params.ind)) ? route.params.ind : '';
+  const tierOf = (c) => inds.get(c.industry)?.tier || c.tier || '';
+  const indTest = (c) => !ind || (ind.startsWith('g:') ? tierOf(c)[0] === ind[2] : c.industry === ind);
+  const indCount = useMemo(() => { const m = new Map(); for (const c of companies) m.set(c.industry, (m.get(c.industry) || 0) + 1); return m; }, [companies]);
   const [q, setQ] = useState(route.params.q || '');
   useEffect(() => { const t = setTimeout(() => { if ((route.params.q || '') !== q) setParams({ q }); }, 300); return () => clearTimeout(t); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(() => Object.fromEntries(CHIPS.map((c) => [c.id, companies.filter(c.test).length])), [companies]);
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
     const test = CHIPS.find((c) => c.id === chip).test;
-    return companies.filter((c) => test(c) && (!stage || c.stage === stage)
-      && (!t || `${c.company} ${c.category} ${c.contact_name || ''} ${c.contact_email || ''} ${c.list_no}`.toLowerCase().includes(t)));
-  }, [companies, chip, stage, q]);
+    return companies.filter((c) => test(c) && (!stage || c.stage === stage) && indTest(c)
+      && (!t || `${c.company} ${c.category} ${inds.get(c.industry)?.label || ''} ${c.country || ''} ${c.contact_name || ''} ${c.contact_email || ''} ${c.list_no}`.toLowerCase().includes(t)));
+  }, [companies, chip, stage, q, ind, inds]); // eslint-disable-line react-hooks/exhaustive-deps
   const sendable = list.filter(canFirst);
 
   const exportCsv = () => download(`mebaa-companies-${todayIst()}.csv`, toCsv(list, [
     { label: 'No', get: (c) => c.list_no }, { label: 'Company', get: (c) => c.company }, { label: 'Category', get: (c) => c.category },
+    { label: 'Industry', get: (c) => inds.get(c.industry)?.label }, { label: 'Country', get: (c) => c.country }, { label: 'Website', get: (c) => c.website },
     { label: 'Group', get: (c) => c.tier }, { label: 'Priority', get: (c) => c.priority }, { label: 'Stage', get: (c) => STAGE[c.stage]?.label },
     { label: 'Contact', get: (c) => c.contact_name }, { label: 'Email', get: (c) => c.contact_email }, { label: 'Phone', get: (c) => c.contact_phone },
     { label: 'Stand', get: (c) => c.stand }, { label: 'First email', get: (c) => c.first_sent_at }, { label: 'Last reply', get: (c) => c.last_reply_at },
@@ -253,6 +292,15 @@ function Companies({ companies, manage, route, setOpenId, startRun }) {
           </button>
         ))}
       </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <AppleSelect variant="capsule" menuWidth={320} aria-label="Industry" value={ind} onChange={(e) => setParams({ ind: e.target.value })}>
+          <option value="">All industries · {companies.length}</option>
+          {GROUPS.map((g) => <option key={g.tier} value={`g:${g.tier[0]}`}>{g.label} (all) · {companies.filter((c) => tierOf(c) === g.tier).length}</option>)}
+          {GROUPS.map((g) => [...inds.values()].filter((i) => i.tier === g.tier).map((i) => <option key={i.key} value={i.key}>{i.label} · {indCount.get(i.key) || 0}</option>))}
+        </AppleSelect>
+        {ind && <button type="button" className="mb-btn mb-btn-sm mb-btn-plain" onClick={() => setParams({ ind: '' })}>Clear</button>}
+        {ind && !ind.startsWith('g:') && inds.get(ind)?.offer && <span className="mb-note">{inds.get(ind).offer}</span>}
+      </div>
       {stage && <div className="flex items-center gap-2"><span className="mb-note">Stage:</span><StagePill stage={stage} /><button type="button" className="mb-btn mb-btn-sm mb-btn-plain" onClick={() => setParams({ stage: '' })}>Clear</button></div>}
       {manage && chip === 'today' && sendable.length > 0 && (
         <div className="mb-card mb-card-pad flex flex-wrap items-center justify-between gap-2">
@@ -262,22 +310,23 @@ function Companies({ companies, manage, route, setOpenId, startRun }) {
       )}
       {list.length ? (
         <div className="mb-list">
-          {list.map((c) => <CompanyRow key={c.id} c={c} onOpen={() => setOpenId(c.id)} />)}
+          {list.map((c) => <CompanyRow key={c.id} c={c} ind={inds.get(c.industry)} onOpen={() => setOpenId(c.id)} />)}
         </div>
       ) : <Empty title="No companies here" icon="search">Try another filter or search.</Empty>}
     </div>
   );
 }
 
-function CompanyRow({ c, onOpen }) {
+function CompanyRow({ c, ind, onOpen }) {
   return (
     <button type="button" className="mb-row" onClick={onOpen}>
       <span className="text-[13px] text-[#6C6C72] w-7 shrink-0 tabular-nums">{c.list_no}</span>
       <div className="mb-row-main">
         <div className="mb-row-title">{c.company}</div>
-        <div className="mb-row-sub">{c.category}{c.contact_name ? ` · ${c.contact_name}` : ''}</div>
+        <div className="mb-row-sub">{ind?.label || c.category}{c.country ? ` · ${c.country}` : ''}{c.contact_name ? ` · ${c.contact_name}` : ''}</div>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
+        {c.industry_checked === false && <span className="mb-dot" title="Industry guessed: check it" aria-label="Industry to check" />}
         {!c.contact_email && <Pill tone="orange">No email</Pill>}
         {c.do_not_contact && <Pill tone="red">Do not contact</Pill>}
         {c.dnc_suggested && !c.do_not_contact && <Pill tone="red">Looks like a no</Pill>}
@@ -308,7 +357,7 @@ function Pipeline({ companies, setOpenId, patchCompany }) {
         <div className="mb-chips">
           {STAGES.map((s) => <button key={s.id} type="button" className="mb-chip" aria-pressed={stage === s.id} onClick={() => setStage(s.id)}>{s.label}<span className="mb-count">{companies.filter((c) => c.stage === s.id).length}</span></button>)}
         </div>
-        {list.length ? <div className="mb-list">{list.map((c) => <CompanyRow key={c.id} c={c} onOpen={() => setOpenId(c.id)} />)}</div>
+        {list.length ? <div className="mb-list">{list.map((c) => <CompanyRow key={c.id} c={c} ind={inds.get(c.industry)} onOpen={() => setOpenId(c.id)} />)}</div>
           : <Empty title={`Nobody at ${STAGE[stage].label}`} icon="list" />}
         <div className="mb-note px-1">Open a company to change its stage.</div>
       </div>

@@ -1,12 +1,13 @@
-// MEBAA > Settings: mailbox (Check now, test email), sending pace, follow-up texts, who can open MEBAA, contacts import.
+// MEBAA > Settings: mailbox (Check now, test email), sending pace, follow-up texts, industry offers, who can open MEBAA, contacts import.
 import { useEffect, useState } from 'react';
 import { confirmDialog } from '../ui/dialogs';
 import { showToast } from '../../utils/toast';
 import { parseCsv } from '../../utils/csv';
 import { Fold, Field, Pill, Toggle } from './ui';
-import { rpc, mebaaFn, friendly, when } from './kit';
+import { rpc, mebaaFn, friendly, when, GROUPS } from './kit';
+import { Sheet } from './ui';
 
-export default function Settings({ access, onChanged }) {
+export default function Settings({ access, board, onChanged }) {
   const manage = !!access?.can_manage;
   const admin = !!access?.is_admin;
   const [s, setS] = useState(null);
@@ -29,6 +30,7 @@ export default function Settings({ access, onChanged }) {
       <Mailbox s={s} reload={() => { load(); onChanged?.(); }} />
       <Pace s={s} reload={load} />
       <Texts s={s} reload={load} />
+      <Offers onChanged={onChanged} />
       <Import onDone={onChanged} />
       {admin && <People />}
     </div>
@@ -193,5 +195,70 @@ function People() {
         </div>
       )}
     </Fold>
+  );
+}
+
+// One India offer and first-email template per industry (migration 160). {c} becomes the company name.
+function Offers({ onChanged }) {
+  const [list, setList] = useState(null);
+  const [err, setErr] = useState('');
+  const [edit, setEdit] = useState(null);
+  const load = () => rpc('api_mebaa_industries').then((r) => { setList(r); setErr(''); }).catch((e) => setErr(friendly(e)));
+  return (
+    <>
+    <details className="mb-fold" onToggle={(e) => { if (e.currentTarget.open && !list) load(); }}>
+      <summary><span>Industry offers</span><span className="text-[13px] font-normal text-[#6C6C72]">{list ? `${list.length} industries` : 'One offer and email per industry'}</span></summary>
+      <div className="mb-fold-body">
+        <div className="mb-note">Each industry has its own India offer and first-email template. New companies get it straight away; for an existing company open it and press “Use industry template”. Emails already written are not changed.</div>
+        {err && <div className="mb-banner"><span>{err}</span></div>}
+        {!list && !err && <div className="mb-note">Loading…</div>}
+        {list && GROUPS.map((g) => (
+          <div key={g.tier}>
+            <div className="mb-label mt-2">{g.label} · {g.hint}</div>
+            <div className="mb-list">
+              {list.filter((i) => i.tier === g.tier).map((i) => (
+                <button key={i.key} type="button" className="mb-row" onClick={() => setEdit(i)}>
+                  <div className="mb-row-main"><div className="mb-row-title">{i.label}</div><div className="mb-row-sub">{i.offer}</div></div>
+                  <span className="mb-note tabular-nums shrink-0">{i.companies}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </details>
+    {edit && <OfferSheet i={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); onChanged?.(); }} />}
+    </>
+  );
+}
+
+function OfferSheet({ i, onClose, onSaved }) {
+  const [f, setF] = useState({ offer: i.offer, subject: i.subject, intro: i.intro, head: i.head, bullets: (i.bullets || []).join('\n'), experience: i.experience || '' });
+  const [busy, setBusy] = useState(false);
+  const dirty = JSON.stringify(f) !== JSON.stringify({ offer: i.offer, subject: i.subject, intro: i.intro, head: i.head, bullets: (i.bullets || []).join('\n'), experience: i.experience || '' });
+  const save = async () => {
+    const bullets = f.bullets.split('\n').map((b) => b.trim()).filter(Boolean);
+    if (!bullets.length) { showToast('Add at least one point', 'error'); return; }
+    setBusy(true);
+    try {
+      await rpc('api_mebaa_industry_save', { p_key: i.key, p_patch: { ...f, bullets } });
+      showToast('Offer saved', 'success'); onSaved();
+    } catch (e) { showToast(friendly(e), 'error'); } finally { setBusy(false); }
+  };
+  const close = async () => { if (!dirty || await confirmDialog('Close without saving?', { confirmText: 'Close' })) onClose(); };
+  return (
+    <Sheet onClose={close} title={i.label} sub={`${GROUPS.find((g) => g.tier === i.tier)?.label} · used by ${i.companies}`} wide guard={dirty}>
+      <div className="mb-note">{'{c}'} becomes the company name. The greeting, the MEBAA line, the meeting request and the signature are added around this text.</div>
+      <Field label="Offer (one line, shown in the CRM)"><input className="mb-input" value={f.offer} onChange={(e) => setF({ ...f, offer: e.target.value })} /></Field>
+      <Field label="Email subject"><input className="mb-input" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
+      <Field label="Opening paragraph"><textarea className="mb-textarea" rows={5} value={f.intro} onChange={(e) => setF({ ...f, intro: e.target.value })} /></Field>
+      <Field label="Heading above the points"><input className="mb-input" value={f.head} onChange={(e) => setF({ ...f, head: e.target.value })} /></Field>
+      <Field label="Points (one per line)"><textarea className="mb-textarea" rows={6} value={f.bullets} onChange={(e) => setF({ ...f, bullets: e.target.value })} /></Field>
+      <Field label="Experience line (optional)"><textarea className="mb-textarea" rows={2} value={f.experience} onChange={(e) => setF({ ...f, experience: e.target.value })} /></Field>
+      <div className="flex gap-2 justify-end">
+        <button type="button" className="mb-btn mb-btn-plain" onClick={close}>Cancel</button>
+        <button type="button" className="mb-btn" disabled={busy || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </Sheet>
   );
 }

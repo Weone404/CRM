@@ -61,7 +61,17 @@ export const CHIPS = [
   { id: 'relationship', label: 'Relationship', test: (c) => /Relationship/.test(c.tier || '') },
   { id: 'noemail', label: 'Missing email', test: (c) => !c.contact_email },
   { id: 'replied', label: 'Replied', test: (c) => isReplied(c) },
+  { id: 'check', label: 'Check industry', test: (c) => c.industry_checked === false },
 ];
+
+// Industry groups (migration 160). Each industry has a tier with one of these labels.
+export const GROUPS = [
+  { tier: 'A – Setup', label: 'Setup in India', hint: 'We set up their India business' },
+  { tier: 'B – Sell via us', label: 'Sell via us', hint: 'We represent and sell for them first' },
+  { tier: 'C – Support', label: 'Support', hint: 'We support their India work' },
+  { tier: 'D – Relationship', label: 'Relationship', hint: 'Tailored partnership' },
+];
+export const industryMap = (board) => new Map((board?.industries || []).map((i) => [i.key, i]));
 
 // ---------------------------------------------------------------- dates (show = Dubai time, follow-ups = India time)
 export const SHOW_DAYS = ['2026-12-08', '2026-12-09', '2026-12-10'];

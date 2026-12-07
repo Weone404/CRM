@@ -110,3 +110,4 @@
 @media (pointer: coarse), (max-width: 639px) {
   .mb .apple-seg button { min-height: 44px; }
 }
+.mb-dot { width: 8px; height: 8px; border-radius: 999px; background: #FF9500; display: inline-block; }

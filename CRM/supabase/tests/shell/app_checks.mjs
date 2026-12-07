@@ -571,7 +571,7 @@ const sheet = page.getByRole('dialog', { name: 'More' });
 ok(/GROWTH|SETUP/i.test(await sheet.innerText()), 'A12 phone: More sheet is grouped');
 ok(errors.length === 0, `A13 no page errors${errors.length ? ': ' + errors.slice(0, 2).join(' | ') : ''}`);
 
-// ---------------------------------------------------------------- MEBAA (159): needs MEBAA_PG (stub + 159 + 159b, employee Test Admin)
+// ---------------------------------------------------------------- MEBAA (159/160): needs MEBAA_PG (stub + 159 + 159b + 160 + 160b, employee Test Admin)
 if (process.env.MEBAA_PG) {
   const { execFileSync } = await import('node:child_process');
   const sql = (q) => execFileSync('psql', ['-h', process.env.PGSOCK || '/tmp/pg', '-p', '5499', '-U', 'postgres', '-d', process.env.MEBAA_PG, '-X', '-q', '-t', '-A', '-c', q], { encoding: 'utf8' }).trim();
@@ -589,11 +589,11 @@ if (process.env.MEBAA_PG) {
   await nav.getByRole('button', { name: /^MEBAA/ }).click();
   await page.getByText('MEBAA Show 2026 · DWC Dubai · 8–10 Dec').waitFor({ timeout: 10000 });
   b = await body();
-  ok(page.url().endsWith('#/mebaa') && /128\s*To email/.test(b) && /Priority A emails[\s\S]*still need an email address/.test(b), 'MB03 Overview: 128 to email, priority A card');
+  ok(page.url().endsWith('#/mebaa') && /262\s*To email/.test(b) && /Priority A emails[\s\S]*still need an email address/.test(b), 'MB03 Overview: 262 to email, priority A card');
   await page.screenshot({ path: '/tmp/mebaa_overview.png', fullPage: true });
 
   await page.getByRole('radio', { name: 'Companies' }).click(); await page.waitForTimeout(500);
-  ok(page.url().includes('#/mebaa/companies') && await page.locator('.mb-list > .mb-row').count() === 128, 'MB04 Companies: all 128 listed');
+  ok(page.url().includes('#/mebaa/companies') && await page.locator('.mb-list > .mb-row').count() === 262, 'MB04 Companies: all 262 listed');
   await page.getByRole('button', { name: /^Send today/ }).click(); await page.waitForTimeout(300);
   ok(await page.locator('.mb-list > .mb-row').count() === 36, 'MB05 "Send today" chip: 36 priority A');
   await page.getByRole('button', { name: /^All/ }).click();
@@ -660,6 +660,44 @@ if (process.env.MEBAA_PG) {
   await ctx.setOffline(false); await page.keyboard.press('Escape'); await page.waitForTimeout(400);
   await page.getByRole('button', { name: 'Refresh' }).click(); await page.waitForTimeout(1500);
   ok(sql("SELECT count(*) FROM mebaa_notes n JOIN mebaa_companies c ON c.id = n.company_id WHERE c.list_no = 3") === '1' && !/waiting to sync/.test(await body()), 'MB21 back online: the note syncs');
+
+  // ---- 160: industries
+  await page.goto(`${APP}#/mebaa`); await page.waitForTimeout(800);
+  await page.getByText('By industry group').waitFor({ timeout: 8000 }).catch(() => {});
+  ok(/By industry group[\s\S]*Setup in India[\s\S]*Sell via us[\s\S]*Support[\s\S]*Relationship/i.test(await body()), 'MB27 Overview: by-industry group card');
+  await page.getByRole('button', { name: /^Relationship/ }).last().click(); await page.waitForTimeout(600);
+  ok(page.url().includes('ind=g%3AD') || page.url().includes('ind=g:D'), 'MB28 group row opens Companies filtered to that group');
+  ok(await page.locator('.mb-list > .mb-row').count() === Number(sql("SELECT count(*) FROM mebaa_companies c JOIN mebaa_industries i ON i.key = c.industry WHERE i.tier LIKE 'D%'")), 'MB29 group filter count matches the database');
+  await page.goto(`${APP}#/mebaa/companies`); await page.waitForTimeout(600);
+  await page.getByRole('button', { name: 'Industry', exact: true }).click(); await page.waitForTimeout(300);
+  await page.getByRole('option', { name: /^Maintenance, Repair and Operations/ }).click(); await page.waitForTimeout(500);
+  ok(await page.locator('.mb-list > .mb-row').count() === Number(sql("SELECT count(*) FROM mebaa_companies WHERE industry = 'mro'")) && /CAR-145/.test(await body()), 'MB30 industry filter: MRO list and its offer');
+  await page.getByRole('button', { name: 'Clear' }).first().click(); await page.waitForTimeout(300);
+  await page.getByRole('button', { name: /^Check industry/ }).click(); await page.waitForTimeout(400);
+  ok(await page.locator('.mb-list > .mb-row').count() === Number(sql("SELECT count(*) FROM mebaa_companies WHERE NOT industry_checked")) && await page.locator('.mb-dot').count() > 0, 'MB31 "Check industry" chip and orange dots');
+  await page.getByLabel('Search companies').fill('AERISTO'); await page.waitForTimeout(500);
+  await page.locator('.mb-list > .mb-row').first().click(); let ae = page.getByRole('dialog', { name: 'AERISTO' }); await ae.waitFor(); await page.waitForTimeout(600);
+  ok(/Industry & offer[\s\S]*Guessed from the company name/.test(await ae.innerText()), 'MB32 sheet shows industry, offer and the guessed warning');
+  await ae.getByRole('button', { name: 'Looks right' }).click(); await page.waitForTimeout(700);
+  ok(sql("SELECT industry_checked FROM mebaa_companies WHERE company = 'AERISTO'") === 't', 'MB33 "Looks right" confirms the industry');
+  await ae.getByRole('button', { name: 'Industry', exact: true }).click(); await page.waitForTimeout(300);
+  await page.getByRole('option', { name: 'Aircraft Parts & Distribution' }).click(); await page.waitForTimeout(800);
+  ok(sql("SELECT industry FROM mebaa_companies WHERE company = 'AERISTO'") === 'parts', 'MB34 industry changed from the sheet');
+  await ae.getByRole('button', { name: 'Use industry template' }).click(); await page.waitForTimeout(800);
+  ok(/stock and sales/.test(await ae.getByLabel('Subject').inputValue()) && /certified parts/.test(await ae.locator('textarea:not([placeholder])').first().inputValue()), 'MB35 "Use industry template" fills the editor with the new industry email');
+  await ae.getByRole('button', { name: 'Save', exact: true }).click(); await page.waitForTimeout(900);
+  ok(/stock and sales/.test(sql("SELECT subject FROM mebaa_companies WHERE company = 'AERISTO'")), 'MB36 saved template becomes the email');
+  await page.screenshot({ path: '/tmp/mebaa_sheet_industry.png' });
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  await page.goto(`${APP}#/mebaa/settings`); await page.waitForTimeout(900);
+  await page.getByText('Industry offers').click(); await page.waitForTimeout(900);
+  ok(/Setup in India[\s\S]*Relationship/.test(await body()) && await page.locator('details[open] .mb-list > .mb-row').count() === 45, 'MB37 Settings: 45 industry offers in four groups');
+  await page.locator('details[open] .mb-list > .mb-row').filter({ hasText: 'Legal' }).first().click();
+  const lg = page.getByRole('dialog', { name: 'Legal' }); await lg.waitFor();
+  await lg.getByLabel('Offer (one line, shown in the CRM)').fill('Referral partnership for India-bound clients');
+  await lg.getByRole('button', { name: 'Save' }).click(); await page.waitForTimeout(800);
+  ok(sql("SELECT offer FROM mebaa_industries WHERE key = 'legal'") === 'Referral partnership for India-bound clients', 'MB38 an industry offer is edited and saved');
+  await page.screenshot({ path: '/tmp/mebaa_offers.png', fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
   for (const h of ['#/mebaa', '#/mebaa/companies', '#/mebaa/pipeline', '#/mebaa/meetings', '#/mebaa/followups', '#/mebaa/settings']) {
