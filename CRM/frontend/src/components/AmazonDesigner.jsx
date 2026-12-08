@@ -268,7 +268,7 @@ export function Designer({ sku, base, baseUrl, upload, onClose, onSaved, brand }
             <div className="flex items-center justify-between font-semibold"><span>Checks</span><span className="studio-score static" style={{ position: 'static' }}>{estimate}</span></div>
             {problems.length === 0 ? <div style={{ color: '#1E7B34' }}>✓ True to the product, readable on a phone, inside the edges</div>
               : problems.slice(0, 8).map((p, i) => <div key={i} style={{ color: p.code === 'truth' ? '#C4261D' : '#B25E00' }}>{p.code === 'truth' ? '✕' : '!'} {p.message}</div>)}
-            <div className="text-[10px] text-glass-muted">Score under 70 can't be sent. Nothing goes to Amazon until you approve it in Decisions.</div>
+            <div className="text-[10px] text-glass-muted">Score under 70 can't be sent. Nothing goes to Amazon until you approve it in Approvals.</div>
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" className="glass-btn-ghost px-4 py-2 text-sm" onClick={onClose}>Cancel</button>

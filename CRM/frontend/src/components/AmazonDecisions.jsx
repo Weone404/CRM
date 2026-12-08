@@ -173,8 +173,49 @@ function AmazonCheck({ c, onChanged }) {
   );
 }
 
-function DecisionCard({ c, access, busy, onApprove, onChanged, openProduct }) {
-  const [mode, setMode] = useState('');
+// One line per waiting change: what changes, old -> new, what Amazon says, Approve / Reject. Tap the line for everything else.
+const shortVal = (v) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim(); return t.length > 46 ? `${t.slice(0, 44)}…` : t || '—'; };
+function DecisionRow({ c, access, busy, onApprove, onChanged, openProduct, showProduct, more }) {
+  const [open, setOpen] = useState('');            // '' | 'view' | 'reject'
+  const rows = diffRows(c.before, c.after);
+  const what = [...new Set(rows.map((r) => r.label))].join(', ') || c.summary || 'Change';
+  const one = rows.length === 1 && !['images', 'swatch_image'].includes(rows[0].key) ? rows[0] : null;
+  const p = c.precheck?.state;
+  const mark = p === 'ok' ? ['✓ Amazon ok', '#1E7B34'] : p === 'rejected' ? ['Amazon says no', '#C4261D'] : p === 'stale' ? ['Out of date', '#B25E00']
+    : p === 'manual' ? ['By hand', '#7A2EA8'] : ['Not checked', '#8E8E93'];
+  const can = access.can_approve && c.guard_result?.ok;
+  const pending = c.status === 'pending';
+  const st = STATUS_STYLE[c.status] || {};
+  return (
+    <div className={`drow ${open ? 'is-open' : ''}`} data-row={c.id}>
+      <div className="drow-line">
+        <button type="button" className="drow-main" aria-expanded={!!open} onClick={() => setOpen(open ? '' : 'view')}>
+          <span className="drow-what">{what}</span>
+          <span className="drow-val">{one ? <><s>{shortVal(one.before)}</s> → <b>{shortVal(one.after)}</b></> : shortVal(c.summary)}</span>
+          {showProduct && <span className="drow-prod">{c.product || c.sku || 'Whole account'}</span>}
+        </button>
+        {pending ? <span className="drow-mark" style={{ color: mark[1] }} data-precheck-mark={p || 'none'}>{mark[0]}</span>
+          : <span className="drow-mark"><Chip style={{ background: st.bg, color: st.fg }}>{st.label || c.status}</Chip></span>}
+        <span className="drow-btns">
+          {pending && access.can_approve && <>
+            <button type="button" className="drow-approve" disabled={!!busy || !can} onClick={() => onApprove(c)} title={can ? 'Approve and send to Amazon' : 'Open to see why this cannot be approved'}>{busy === c.id ? 'Sending…' : 'Approve'}</button>
+            <button type="button" className="drow-x" aria-label="Reject" title="Reject" onClick={() => setOpen(open === 'reject' ? '' : 'reject')}><Icon name="close" size={15} /></button>
+          </>}
+          <button type="button" className="drow-x" aria-label={open ? 'Hide details' : 'Show details'} onClick={() => setOpen(open ? '' : 'view')}><Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} /></button>
+        </span>
+      </div>
+      {open && (
+        <div className="drow-detail">
+          <DecisionCard key={open} c={c} access={access} busy={busy} onApprove={onApprove} onChanged={onChanged} openProduct={openProduct} startMode={open === 'reject' ? 'reject' : ''} />
+          {more}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DecisionCard({ c, access, busy, onApprove, onChanged, openProduct, startMode = '' }) {
+  const [mode, setMode] = useState(startMode);
   const st = STATUS_STYLE[c.status] || {};
   const rows = diffRows(c.before, c.after);
   const act = async (fn, msg) => { try { await rpc(fn, { p_id: c.id }); showToast(msg, 'success'); onChanged(); } catch (e) { showToast(e.message, 'error'); } };
@@ -236,7 +277,7 @@ function DecisionCard({ c, access, busy, onApprove, onChanged, openProduct }) {
             <button type="button" className="glass-btn-ghost px-4 py-2 text-sm" style={{ color: '#C4261D' }} onClick={() => setMode('reject')}>Reject</button>
           </>}
           {pending && !access.can_approve && <span className="text-xs text-glass-muted">Waiting for Admin to approve.</span>}
-          {['failed', 'stale'].includes(c.status) && <button type="button" className="glass-btn-ghost px-3 py-2 text-sm" onClick={() => act('api_amz_resubmit', 'Checked again and back in Decisions')}>Try again</button>}
+          {['failed', 'stale'].includes(c.status) && <button type="button" className="glass-btn-ghost px-3 py-2 text-sm" onClick={() => act('api_amz_resubmit', 'Checked again and back in Approvals')}>Try again</button>}
           {c.status === 'needs_manual' && access.can_approve && <button type="button" className="glass-btn-ghost px-3 py-2 text-sm" onClick={() => act('api_amz_manual_done', 'Marked done')}>I did it in Seller Central</button>}
           {['live', 'needs_manual'].includes(c.status) && c.kind !== 'ads_budget' && <button type="button" className="glass-btn-ghost px-3 py-2 text-sm" onClick={() => act('api_amz_rollback', 'Undo prepared. Approve it to undo.')}>Undo</button>}
         </div>
@@ -323,7 +364,7 @@ export function ProblemModal({ findingId, access, onClose, onChanged, openProduc
     setBusy(''); onChanged(); onClose();
   };
   const askFix = async () => {
-    try { const r = await rpc('api_amz_fix', { p_sku: f.sku }); showToast(r.queued ? 'Claude is working on it. Solutions appear here and in Decisions.' : 'Claude is already working on this product.', 'success'); load(); }
+    try { const r = await rpc('api_amz_fix', { p_sku: f.sku }); showToast(r.queued ? 'Claude is working on it. Solutions appear here and in Approvals.' : 'Claude is already working on this product.', 'success'); load(); }
     catch (e) { showToast(e.message, 'error'); }
   };
   return (
@@ -386,6 +427,9 @@ export function Decisions({ access, onChange, openProduct }) {
   const [alts, setAlts] = useState(null);
   const [cat, setCat] = useState('all');
   const [closed, setClosed] = useState(() => new Set());
+  const [groupBy, setGroupBy] = useState(() => { try { return localStorage.getItem('amz.approvals.group') === 'type' ? 'type' : 'product'; } catch { return 'product'; } });
+  const pickGroup = (g) => { setGroupBy(g); setClosed(new Set()); try { localStorage.setItem('amz.approvals.group', g); } catch { /* private window */ } };
+  const [showProblems, setShowProblems] = useState(null);     // null = decide from how much is waiting
   const load = useCallback(async () => {
     try {
       const [d, f, s] = await Promise.all([rpc('api_amz_decisions', { p_status: status }), rpc('api_amz_findings', { p_status: 'open' }), rpc('api_amz_fix_status')]);
@@ -420,6 +464,13 @@ export function Decisions({ access, onChange, openProduct }) {
   const cats = DECISION_CATS.filter(([k]) => byCat[k].length > 0);
   const shownCats = cat === 'all' ? cats : cats.filter(([k]) => k === cat);
   const toggleCat = (k) => setClosed((s0) => { const n = new Set(s0); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  // Many waiting changes -> one line each, grouped by product or by type. A handful -> the full cards, as before.
+  const compact = status === 'open' && bestOnly.filter((c) => c.status === 'pending').length > 4;
+  const byProduct = compact && groupBy === 'product';
+  const groups = byProduct
+    ? Object.values(bestOnly.reduce((m, c) => { const k = c.sku || '(account)'; (m[k] = m[k] || [`p:${k}`, c.product || (c.sku ? c.sku : 'Whole account'), [], c.sku || '']).at(2).push(c); return m; }, {}))
+        .sort((a, b) => b[2].length - a[2].length || String(a[1]).localeCompare(String(b[1])))
+    : shownCats.map(([k, label]) => [k, label, byCat[k], '']);
   const pend = all.filter((c) => c.status === 'pending');
   // "Safe" also means Amazon has not already said no: a change its validation rejects, or that is out of date, is left for a look.
   const safe = bestOnly.filter((c) => c.status === 'pending' && c.guard_result?.ok && !c.needs_second_confirm && !['rejected', 'stale'].includes(c.precheck?.state));
@@ -471,6 +522,7 @@ export function Decisions({ access, onChange, openProduct }) {
   };
   const solved = new Set(pend.map((c) => c.finding_id).filter(Boolean));
   const open = findings.filter((f) => !solved.has(f.id));
+  const problemsOpen = showProblems ?? !compact;
   return (
     <div className="space-y-3">
       <div className="glass-card p-3 text-xs text-glass-secondary">Nothing changes on Amazon until you approve it. Every live change can be undone.</div>
@@ -494,32 +546,46 @@ export function Decisions({ access, onChange, openProduct }) {
         {access.can_approve && status === 'open' && safe.length > 1 && (
           <button type="button" className="px-4 py-2 rounded-xl text-sm font-semibold text-white" style={{ background: '#34C759' }} disabled={!!busy} onClick={() => approveAll(safe)}>{busy === 'all' ? 'Sending…' : `Approve all safe (${safe.length})`}</button>)}
       </div>
-      {rows && cats.length > 1 && (
+      {rows && status === 'open' && compact && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-glass-muted">Group by</span>
+          <div className="flex gap-1 p-1 rounded-xl" role="group" aria-label="Group by" style={{ background: 'rgba(118,118,128,0.12)' }}>
+            {[['product', 'Product'], ['type', 'Type of change']].map(([v, l]) => (
+              <button key={v} type="button" aria-pressed={groupBy === v} onClick={() => pickGroup(v)} className={`px-3 py-1.5 rounded-lg text-sm ${groupBy === v ? 'bg-white font-semibold shadow-sm' : ''}`}>{l}</button>))}
+          </div>
+        </div>
+      )}
+      {rows && !byProduct && cats.length > 1 && (
         <div className="cat-chips" role="group" aria-label="Show category">
           {[['all', 'All', bestOnly.length], ...cats.map(([k, l]) => [k, l, byCat[k].length])].map(([k, l, n]) => (
             <button key={k} type="button" aria-pressed={cat === k} className={`cat-chip ${cat === k ? 'is-on' : ''}`} onClick={() => setCat(k)}>{l} <span>{n}</span></button>))}
         </div>
       )}
-      {!rows ? <Empty>Loading…</Empty> : bestOnly.length === 0 ? <Empty>{status === 'open' ? 'No decisions waiting.' : 'Nothing here yet.'}</Empty>
-        : shownCats.map(([k, label]) => {
-          const list = byCat[k];
+      {!rows ? <Empty>Loading…</Empty> : bestOnly.length === 0 ? <Empty>{status === 'open' ? 'No approvals waiting.' : 'Nothing here yet.'}</Empty>
+        : groups.map(([k, label, list, sub]) => {
           const open = !closed.has(k);
-          const safeHere = list.filter((c) => c.status === 'pending' && c.guard_result?.ok && !c.needs_second_confirm);
+          const safeHere = list.filter((c) => safe.includes(c));
+          const moreOf = (c) => (others(c) > 0 ? (
+            <button type="button" className="ml-4 mt-1 text-xs font-semibold" style={{ color: 'var(--accent)' }}
+              onClick={() => (c.finding_id ? setProblem(c.finding_id) : setAlts(c.alt_group))}>See {others(c)} other choice{others(c) > 1 ? 's' : ''} ranked →</button>) : null);
           return (
             <section key={k} className="cat-section" data-cat={k}>
               <div className="cat-head">
                 <button type="button" className="cat-toggle" aria-expanded={open} onClick={() => toggleCat(k)}>
-                  <span className={`cat-caret ${open ? 'is-open' : ''}`} aria-hidden="true">▸</span>{label}<span className="cat-count">{list.length}</span>
+                  <span className={`cat-caret ${open ? 'is-open' : ''}`} aria-hidden="true">▸</span>
+                  <span className="cat-label">{label}</span>{sub && <span className="cat-sub">{sub}</span>}<span className="cat-count">{list.length}</span>
                 </button>
                 {access.can_approve && status === 'open' && safeHere.length > 1 && (
-                  <button type="button" className="glass-btn-ghost px-3 py-1.5 text-xs font-semibold" style={{ color: '#1E7B34' }} disabled={!!busy} onClick={() => approveAll(safeHere, label.toLowerCase())}>Approve safe ({safeHere.length})</button>)}
+                  <button type="button" className="glass-btn-ghost px-3 py-1.5 text-xs font-semibold shrink-0 whitespace-nowrap" style={{ color: '#1E7B34' }} disabled={!!busy} onClick={() => approveAll(safeHere, byProduct ? 'for this product' : label.toLowerCase())}>Approve safe ({safeHere.length})</button>)}
               </div>
-              {open && <div className="space-y-3">{list.map((c) => (
-                <div key={c.id}>
-                  <DecisionCard c={c} access={access} busy={busy} onApprove={approve} onChanged={refresh} openProduct={openProduct} />
-                  {others(c) > 0 && <button type="button" className="ml-4 mt-1 text-xs font-semibold" style={{ color: 'var(--accent)' }}
-                    onClick={() => (c.finding_id ? setProblem(c.finding_id) : setAlts(c.alt_group))}>See {others(c)} other choice{others(c) > 1 ? 's' : ''} ranked →</button>}
-                </div>))}</div>}
+              {open && (compact
+                ? <div className="drow-list">{list.map((c) => (
+                  <DecisionRow key={c.id} c={c} access={access} busy={busy} onApprove={approve} onChanged={refresh} openProduct={openProduct} showProduct={!byProduct} more={moreOf(c)} />))}</div>
+                : <div className="space-y-3">{list.map((c) => (
+                  <div key={c.id}>
+                    <DecisionCard c={c} access={access} busy={busy} onApprove={approve} onChanged={refresh} openProduct={openProduct} />
+                    {moreOf(c)}
+                  </div>))}</div>)}
             </section>
           );
         })}
@@ -537,8 +603,11 @@ export function Decisions({ access, onChange, openProduct }) {
       )}
       {status === 'open' && open.length > 0 && (
         <div className="space-y-2">
-          <h3 className="font-bold px-1 pt-2">Problems ({open.length}) · tap one to see the fix</h3>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <button type="button" className="cat-toggle px-1 pt-2" aria-expanded={problemsOpen} onClick={() => setShowProblems(!problemsOpen)}>
+            <span className={`cat-caret ${problemsOpen ? 'is-open' : ''}`} aria-hidden="true">▸</span>
+            <h3 className="font-bold">Problems ({open.length}) · tap one to see the fix</h3>
+          </button>
+          {problemsOpen && <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {open.map((f) => {
               const [what, how] = plain(f.rule_code, f.message);
               return (
@@ -550,7 +619,7 @@ export function Decisions({ access, onChange, openProduct }) {
                 </button>
               );
             })}
-          </div>
+          </div>}
         </div>
       )}
       {problem && <ProblemModal findingId={problem} access={access} onClose={() => setProblem(null)} onChanged={refresh} openProduct={openProduct} />}
@@ -631,7 +700,7 @@ export function ClaudeChat({ open, onClose, preset, goDecisions }) {
               <p>Ask anything about your Amazon shop, in English or Hindi. For example:</p>
               {['Which product sold most this week?', 'Write a better name for my B5 brown diary', 'Why am I losing Add to Cart on 3 products?'].map((q) => (
                 <button key={q} type="button" className="block text-left glass-btn-ghost px-3 py-2 text-sm w-full" onClick={() => setText(q)}>{q}</button>))}
-              <p className="text-xs text-glass-muted">Claude can suggest changes. They wait in Decisions until you approve.</p>
+              <p className="text-xs text-glass-muted">Claude can suggest changes. They wait in Approvals until you approve.</p>
             </div>
           )}
           {(d?.messages || []).map((m) => (
@@ -643,7 +712,7 @@ export function ClaudeChat({ open, onClose, preset, goDecisions }) {
                     : d.online ? 'Waiting for Claude…' : `Waiting. Claude answers when your Mac is online, or within the hour.${m.note ? ` (${m.note})` : ''}`}
                   {m.status === 'answered' && (m.draft_ids || []).length > 0 && (
                     <button type="button" className="block mt-2 text-sm font-semibold" style={{ color: 'var(--accent)' }} onClick={() => { onClose(); goDecisions(); }}>
-                      {m.draft_ids.length} suggested change{m.draft_ids.length > 1 ? 's' : ''} waiting in Decisions →</button>)}
+                      {m.draft_ids.length} suggested change{m.draft_ids.length > 1 ? 's' : ''} waiting in Approvals →</button>)}
                 </div>
               </div>
             </div>
@@ -672,7 +741,7 @@ export function ClaudeChat({ open, onClose, preset, goDecisions }) {
 }
 
 // ---------------------------------------------------------------- Morning summary (top of Home)
-export function MorningSummary({ go, openProduct }) {
+export function MorningSummary({ go, openProduct, children }) {
   const [h, setH] = useState(null);
   const [showReport, setShowReport] = useState(false);
   const [alerts, setAlerts] = useState([]);
@@ -683,11 +752,11 @@ export function MorningSummary({ go, openProduct }) {
     rpc('api_amz_festivals').then(setFests).catch(() => {});
   }, []);
   const prep = async (f) => {
-    try { await rpc('api_amz_festival_prep', { p_name: f.name }); showToast(`Claude is preparing ideas for ${f.name}. They will wait in Decisions.`, 'success'); setFests((x) => x.map((y) => (y.name === f.name ? { ...y, prepared: true } : y))); }
+    try { await rpc('api_amz_festival_prep', { p_name: f.name }); showToast(`Claude is preparing ideas for ${f.name}. They will wait in Approvals.`, 'success'); setFests((x) => x.map((y) => (y.name === f.name ? { ...y, prepared: true } : y))); }
     catch (e) { showToast(e.message, 'error'); }
   };
   const ALERT_ICON = { new_order: 'cart', pickup: 'clock', feedback: 'heart', out_of_stock: 'alert', suppressed: 'alert' };
-  if (!h || h.error) return null;
+  if (!h || h.error) return children || null;
   const hr = istHour();
   const hello = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
   const due = h.to_ship || [];
@@ -700,9 +769,10 @@ export function MorningSummary({ go, openProduct }) {
           <button type="button" onClick={() => go('sales')} className="text-left"><div className="text-xs text-glass-muted">Yesterday</div><div className="text-xl font-bold">{inr(h.yesterday.revenue)}</div><div className="text-[11px] text-glass-muted">{h.yesterday.units} sold</div></button>
           <button type="button" onClick={() => go('sales')} className="text-left"><div className="text-xs text-glass-muted">Last 7 days</div><div className="text-xl font-bold">{inr(h.week.revenue)}</div><div className="text-[11px] text-glass-muted">{h.week.units} sold</div></button>
           <div><div className="text-xs text-glass-muted">Orders to ship</div><div className="text-xl font-bold" style={due.length ? { color: '#FF9500' } : undefined}>{due.length}</div><div className="text-[11px] text-glass-muted">{h.orders_synced_at ? `updated ${ageText(h.orders_synced_at)}` : 'waiting for first update'}</div></div>
-          <button type="button" onClick={() => go('decisions')} className="text-left"><div className="text-xs text-glass-muted">Decisions waiting</div><div className="text-xl font-bold" style={h.decisions ? { color: '#007AFF' } : undefined}>{h.decisions}</div><div className="text-[11px] text-glass-muted">tap to review</div></button>
+          <button type="button" onClick={() => go('decisions')} className="text-left"><div className="text-xs text-glass-muted">Approvals waiting</div><div className="text-xl font-bold" style={h.decisions ? { color: '#007AFF' } : undefined}>{h.decisions}</div><div className="text-[11px] text-glass-muted">tap to review</div></button>
         </div>
       </div>
+      {children}
       {alerts.filter((a) => !a.seen_at).length > 0 && (
         <div className="glass-card p-4 space-y-2">
           <div className="flex justify-between items-center"><h3 className="font-bold">Alerts</h3>

@@ -9,7 +9,7 @@ import { ScenePicker, Guide } from './AmazonStudioScenes';
 
 // CRM > Amazon > Studio (part 1: photos).
 // Your real diary photos -> the Mac checks them -> cut-out (2 options) -> main photo on pure white / clean colour swatch
-// -> Send to Decisions. The diary itself is never redrawn; nothing reaches Amazon until it is approved in Decisions.
+// -> Send to Approvals. The diary itself is never redrawn; nothing reaches Amazon until it is approved in Approvals.
 
 const rpc = async (fn, args) => {
   const { data, error } = await supabase.rpc(fn, args);
@@ -102,7 +102,7 @@ function AssetCard({ a, url, slot, canSend, busy, onJob, onSend, onDelete, onSwa
             <button type="button" className="glass-btn-ghost px-2.5 py-1.5 text-xs" disabled={busy} onClick={() => onDesign(a)}>{a.kind === 'design' ? 'Edit text & pointers' : 'Add text & pointers'}</button>)}
           {canSend && fits(slot, a) && a.status === 'ready' && !pending && (
             <button type="button" className="glass-btn px-2.5 py-1.5 text-xs" disabled={busy || (a.score != null && a.score < 70)} title={a.score != null && a.score < 70 ? 'Score under 70: fix the issues first' : ''}
-              onClick={() => onSend(a)}>Send to Decisions</button>)}
+              onClick={() => onSend(a)}>Send to Approvals</button>)}
           {a.status === 'sent' && <span className="text-[11px] font-semibold" style={{ color: '#1E7B34' }}>In Decisions</span>}
           {a.status === 'ready' && <button type="button" className="text-[11px] text-glass-muted ml-auto" onClick={() => onDelete(a)} aria-label="Delete photo">Delete</button>}
         </div>
@@ -157,9 +157,9 @@ export function Studio({ access, goDecisions }) {
   };
   const send = async (a) => {
     const label = SLOTS.find((s) => s.id === slot)?.label;
-    if (!(await confirmDialog(`Send this as "${label}" to Decisions?`, { message: 'It waits in Decisions > Photos. Nothing changes on Amazon until you approve it there, and it can be undone.', confirmText: 'Send to Decisions' }))) return;
+    if (!(await confirmDialog(`Send this as "${label}" to Approvals?`, { message: 'It waits in Approvals > Photos. Nothing changes on Amazon until you approve it there, and it can be undone.', confirmText: 'Send to Approvals' }))) return;
     setBusy(true);
-    try { await studio({ action: 'send', asset: a.id, slot }); showToast('Waiting in Decisions > Photos', 'success'); load(); }
+    try { await studio({ action: 'send', asset: a.id, slot }); showToast('Waiting in Approvals > Photos', 'success'); load(); }
     catch (e) { showToast(e.message, 'error'); } finally { setBusy(false); }
   };
   const openDesigner = (a) => {
@@ -217,7 +217,7 @@ export function Studio({ access, goDecisions }) {
                   <span className="studio-slot-img">{img ? <img src={img} alt="" loading="lazy" /> : <span className="text-glass-muted text-[10px]">empty</span>}</span>
                   <span className="min-w-0 text-left"><span className="block text-sm font-medium truncate">{s.label}</span>
                     {s.id === 'swatch' && product?.swatch_flagged && <span className="block text-[11px]" style={{ color: '#C4261D' }}>Amazon flags it</span>}
-                    {sent && <span className="block text-[11px]" style={{ color: '#1E7B34' }}>New one in Decisions</span>}</span>
+                    {sent && <span className="block text-[11px]" style={{ color: '#1E7B34' }}>New one in Approvals</span>}</span>
                 </button>
               );
             })}
@@ -238,7 +238,7 @@ export function Studio({ access, goDecisions }) {
                 <div className="studio-cards">{options.map((a) => <AssetCard key={a.id} a={a} url={urls[a.id]} slot={slot} canSend={d.can_send} busy={busy}
                   onJob={job} onSend={send} onDelete={del} onSwatch={(x) => setPicker(x)} onDesign={openDesigner} onScene={(x) => setScene(x)} />)}</div>
               )}
-              {d.can_send && assets.some((a) => a.status === 'sent') && goDecisions && <button type="button" className="text-xs font-semibold" style={{ color: 'var(--accent)' }} onClick={goDecisions}>Review in Decisions →</button>}
+              {d.can_send && assets.some((a) => a.status === 'sent') && goDecisions && <button type="button" className="text-xs font-semibold" style={{ color: 'var(--accent)' }} onClick={goDecisions}>Review in Approvals →</button>}
             </div>
             {inputs.length > 0 && (
               <div className="glass-card p-4 space-y-2">

@@ -197,7 +197,7 @@ function ProductTodo({ sku, go }) {
   const { problems = [], waiting = [] } = d;
   const fix = async () => {
     setBusy(true);
-    try { const r = await rpc('api_amz_fix', { p_sku: sku }); showToast(r.queued ? 'Claude is preparing the fixes. They appear in Decisions for your approval.' : 'Claude is already working on this product.', 'success'); await load(); }
+    try { const r = await rpc('api_amz_fix', { p_sku: sku }); showToast(r.queued ? 'Claude is preparing the fixes. They appear in Approvals for your approval.' : 'Claude is already working on this product.', 'success'); await load(); }
     catch (e) { showToast(e.message, 'error'); }
     setBusy(false);
   };
@@ -228,7 +228,7 @@ function ProductTodo({ sku, go }) {
                   {WHY[f.rule_code] && <div className="text-xs"><b>Why it matters:</b> {WHY[f.rule_code]}</div>}
                   {how && <div className="text-xs"><b>How to fix:</b> {how}</div>}
                   <div className="flex flex-wrap items-center gap-3 pt-0.5">
-                    {f.fix_waiting > 0 && <button type="button" className="text-xs font-semibold" style={{ color: '#1E7B34' }} onClick={() => go?.('decisions')}>Fix ready: review in Decisions →</button>}
+                    {f.fix_waiting > 0 && <button type="button" className="text-xs font-semibold" style={{ color: '#1E7B34' }} onClick={() => go?.('decisions')}>Fix ready: review in Approvals →</button>}
                     {d.can_fix && <button type="button" className="text-xs text-glass-muted underline" onClick={() => dismiss(f)}>Not a problem</button>}
                   </div>
                 </div>
@@ -241,7 +241,7 @@ function ProductTodo({ sku, go }) {
         <div className="glass-card todo-card">
           <div className="todo-head">
             <div className="font-bold">{waiting.length} change{waiting.length > 1 ? 's' : ''} waiting for your approval</div>
-            <button type="button" className="glass-btn-ghost px-3 py-1.5 text-xs font-semibold" onClick={() => go?.('decisions')}>Review in Decisions</button>
+            <button type="button" className="glass-btn-ghost px-3 py-1.5 text-xs font-semibold" onClick={() => go?.('decisions')}>Review in Approvals</button>
           </div>
           {waiting.slice(0, 5).map((w) => (
             <div key={w.id} className="todo-row"><span className="todo-dot" style={{ background: 'var(--accent)' }} aria-hidden="true" />

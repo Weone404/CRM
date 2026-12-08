@@ -8,7 +8,7 @@ import { inr, ageText } from '../utils/amazon';
 
 // CRM > Amazon > Keywords and Competitors.
 // Keywords: ideas from the competitors ranked above us, Claude (spellings, related, gifting), festivals, and your own.
-// Each keyword: apply to every product / selected products, edit, remove. Changes go to Decisions; nothing goes live by itself.
+// Each keyword: apply to every product / selected products, edit, remove. Changes go to Approvals; nothing goes live by itself.
 // Competitors: every morning, only the products ranked ABOVE ours for each watched keyword (at #1: the two just below).
 
 const rpc = async (fn, args) => {
@@ -55,7 +55,7 @@ const PLACES = [
 ];
 const fmtDay = (d) => (d ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(new Date(d)) : '');
 const STATUS = {
-  live: ['Live', GREEN], pending: ['Waiting in Decisions', AMBER], covered: ['Already findable', GREEN], no_room: ['No room', RED],
+  live: ['Live', GREEN], pending: ['Waiting in Approvals', AMBER], covered: ['Already findable', GREEN], no_room: ['No room', RED],
   removing: ['Removal waiting', AMBER], removed: ['Removed', {}], rejected: ['Not applied', {}],
   not_fit: ["Doesn't fit", {}], lost: ['Lost after a name change', RED],
 };
@@ -74,9 +74,9 @@ const bytesOf = (s) => new TextEncoder().encode(s || '').length;
 
 // ---------------------------------------------------------------- product picker (apply / remove on selected products)
 const PICK = {
-  smart: ['Smart apply', 'Add to', 'Checks each product fits. Missing words go into hidden search words; for main keywords Claude also drafts names with it. All wait in Decisions.'],
+  smart: ['Smart apply', 'Add to', 'Checks each product fits. Missing words go into hidden search words; for main keywords Claude also drafts names with it. All wait in Approvals.'],
   hidden: ['Hidden words only', 'Add to', 'Only the missing words go into hidden search words, never over the byte limit. One Decision per product.'],
-  name: ['Suggest better name', 'Ask Claude for', 'Claude drafts 2 names (74 letters max) with Item Highlights for each product. They wait in Decisions next to the current choices.'],
+  name: ['Suggest better name', 'Ask Claude for', 'Claude drafts 2 names (74 letters max) with Item Highlights for each product. They wait in Approvals next to the current choices.'],
   remove: ['Remove', 'Remove from', 'Removes its words from hidden search words (words other keywords need are kept).'],
 };
 function ProductPicker({ data, kw, mode, onClose, onDone }) {
@@ -215,7 +215,7 @@ function EditKeyword({ kw, onClose, onDone }) {
     <Modal title="Edit keyword" onClose={onClose}>
       <form onSubmit={save} className="space-y-3">
         <input className="glass-input w-full px-3 py-2.5" value={v} onChange={(e) => setV(e.target.value)} maxLength={60} autoFocus aria-label="Keyword" />
-        <div className="text-xs text-glass-muted">{bytesOf(v)} bytes. {live > 0 ? `It is on ${live} product${live === 1 ? '' : 's'}: they get the new words instead (as Decisions).` : 'Not on any product yet.'}</div>
+        <div className="text-xs text-glass-muted">{bytesOf(v)} bytes. {live > 0 ? `It is on ${live} product${live === 1 ? '' : 's'}: they get the new words instead (as Approvals).` : 'Not on any product yet.'}</div>
         <div className="flex justify-end gap-2">
           <button type="button" className="glass-btn-ghost px-4 py-2 text-sm" onClick={onClose}>Cancel</button>
           <button className="glass-btn px-5 py-2 text-sm" disabled={busy || !v.trim()}>{busy ? 'Saving…' : 'Save'}</button>
@@ -239,8 +239,8 @@ function KeywordRow({ k, data, onChanged, goDecisions }) {
   const [srcLabel, srcStyle] = SOURCE[k.source] || [k.source, {}];
   const report = (r, verb = 'Added to') => {
     const parts = [];
-    if (r?.drafted) parts.push(`${verb} ${r.drafted} product${r.drafted === 1 ? '' : 's'} (waiting in Decisions)`);
-    if (r?.changed) parts.push(`Removal for ${r.changed} product${r.changed === 1 ? '' : 's'} waiting in Decisions`);
+    if (r?.drafted) parts.push(`${verb} ${r.drafted} product${r.drafted === 1 ? '' : 's'} (waiting in Approvals)`);
+    if (r?.changed) parts.push(`Removal for ${r.changed} product${r.changed === 1 ? '' : 's'} waiting in Approvals`);
     if (r?.covered) parts.push(`${r.covered} already findable`);
     if (r?.not_fit) parts.push(`${r.not_fit} skipped (doesn't fit)`);
     if (r?.no_room) parts.push(`${r.no_room} had no room left`);
@@ -254,7 +254,7 @@ function KeywordRow({ k, data, onChanged, goDecisions }) {
     const where = k.target_skus?.length ? `its own group "${k.group_name}" (${target} products)` : `every product it fits (of ${total})`;
     const ok = await confirmDialog(`Smart apply "${k.keyword}" to ${where}?`, {
       title: `Smart apply "${k.keyword}"?`,
-      message: `1. Checks each product truly fits (size, name printing, year, set, cover…).\n2. ${k.placement === 'name' ? 'Hidden search words are left alone.' : `Missing words go into hidden search words (never over ${data.byte_limit} bytes).`}\n3. ${k.main ? 'This is a main keyword, so Claude also drafts names and Item Highlights that carry it.' : 'Not a main keyword, so names stay as they are. Use ⋯ > Suggest better name to ask Claude anyway.'}\nEverything waits in Decisions for you.`,
+      message: `1. Checks each product truly fits (size, name printing, year, set, cover…).\n2. ${k.placement === 'name' ? 'Hidden search words are left alone.' : `Missing words go into hidden search words (never over ${data.byte_limit} bytes).`}\n3. ${k.main ? 'This is a main keyword, so Claude also drafts names and Item Highlights that carry it.' : 'Not a main keyword, so names stay as they are. Use ⋯ > Suggest better name to ask Claude anyway.'}\nEverything waits in Approvals for you.`,
       confirmText: 'Smart apply' });
     if (!ok) return;
     try { report(await rpc('api_amz_keyword_smart', { p_id: k.id, p_skus: null })); } catch (e) { showToast(e.message, 'error'); }
@@ -262,7 +262,7 @@ function KeywordRow({ k, data, onChanged, goDecisions }) {
   const swap = async (p) => {
     if (!(await confirmDialog(`Swap "${p.swap.keyword}" out for "${k.keyword}"?`, { message: 'One Decision: the weaker keyword leaves this product\'s hidden search words and this one goes in.', confirmText: 'Prepare swap' }))) return;
     setSwapping(p.sku);
-    try { await rpc('api_amz_keyword_swap', { p_id: k.id, p_sku: p.sku, p_out: p.swap.id }); showToast('Swap waiting in Decisions', 'success'); onChanged(); }
+    try { await rpc('api_amz_keyword_swap', { p_id: k.id, p_sku: p.sku, p_out: p.swap.id }); showToast('Swap waiting in Approvals', 'success'); onChanged(); }
     catch (e) { showToast(e.message, 'error'); } finally { setSwapping(''); }
   };
   const removeAll = async () => {
@@ -292,7 +292,7 @@ function KeywordRow({ k, data, onChanged, goDecisions }) {
             {k.competitor_count > 0 && k.competitors_total > 0 && <span><b className="text-glass-primary">{k.competitor_count}</b> of {k.competitors_total} top competitors use it</span>}
             {k.checked && <span>You: <b className="text-glass-primary">{rankText(k.rank_today)}</b> <Trend now={k.rank_today} before={k.rank_week_ago} had={k.had_week} /></span>}
             <span title="Products a shopper can already find with every word of this keyword (name, key points, description or hidden search words)">
-              Findable in <b className="text-glass-primary">{k.findable ?? 0}</b> of {total}{waiting > 0 ? ` · ${waiting} waiting in Decisions` : ''}{working ? ` · ${working} working ↑` : ''}</span>
+              Findable in <b className="text-glass-primary">{k.findable ?? 0}</b> of {total}{waiting > 0 ? ` · ${waiting} waiting in Approvals` : ''}{working ? ` · ${working} working ↑` : ''}</span>
             <span className="text-glass-muted">{k.bytes} bytes</span>
           </div>
           {k.why && <div className="text-xs text-glass-muted mt-1">{k.why}</div>}
@@ -352,7 +352,7 @@ function KeywordRow({ k, data, onChanged, goDecisions }) {
             </div>
           )}
           {(k.products || []).some((p) => p.status === 'pending' || p.status === 'removing') && goDecisions &&
-            <button type="button" className="mt-2 text-xs font-semibold" style={{ color: 'var(--accent)' }} onClick={goDecisions}>Review in Decisions →</button>}
+            <button type="button" className="mt-2 text-xs font-semibold" style={{ color: 'var(--accent)' }} onClick={goDecisions}>Review in Approvals →</button>}
         </div>
       )}
       {picker && <ProductPicker data={data} kw={k} mode={picker} onClose={() => setPicker(null)} onDone={(r) => report(r, 'Added to')} />}
@@ -415,7 +415,7 @@ export function Keywords({ goDecisions }) {
             <div className="text-sm text-glass-secondary max-w-2xl">
               Ideas come from the competitors ranked above you, Claude (spellings, related, gift words and each group's own niche) and festivals.
               <b> Smart apply</b> checks each product fits, adds missing words to hidden search words (limit {data.byte_limit} bytes) and, for main keywords, asks Claude for names that carry them.
-              Every change waits in Decisions; applied keywords are watched every morning and after 14 days each product shows if it helped.
+              Every change waits in Approvals; applied keywords are watched every morning and after 14 days each product shows if it helped.
             </div>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
@@ -538,7 +538,7 @@ export function Competitors({ myAsins }) {
             <div className="flex items-center gap-2 text-xs font-semibold mb-1" style={{ color: '#8E3CB8' }}><Icon name="sparkles" size={13} />Claude's morning report · {ageText(rep.at)}</div>
             {rep.status === 'answered' ? <div className="whitespace-pre-line text-glass-primary">{rep.answer}</div>
               : <div className="text-glass-muted">Claude is writing it (needs the Mac Mini online)…</div>}
-            {rep.drafts > 0 && <div className="text-xs mt-1 font-semibold" style={{ color: 'var(--accent)' }}>{rep.drafts} suggested change{rep.drafts === 1 ? '' : 's'} waiting in Decisions</div>}
+            {rep.drafts > 0 && <div className="text-xs mt-1 font-semibold" style={{ color: 'var(--accent)' }}>{rep.drafts} suggested change{rep.drafts === 1 ? '' : 's'} waiting in Approvals</div>}
           </div>
         )}
       </div>

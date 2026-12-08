@@ -4,7 +4,9 @@ import Icon from '../icons';
 // A row of tabs that shows every tab that fits the width and puts only the rest behind a "⋯" button.
 // Widths are measured from an invisible copy of the row, so labels, icons and badges of any length fit exactly.
 // items: [{ id, label }]; renderItem(item, active) returns the inside of a tab button.
-export default function OverflowNav({ items, activeId, onSelect, renderItem, itemClass, dotsClass, ariaLabel, className = '' }) {
+// maxShown: never show more than this many as tabs (the rest always sit behind the button). moreLabel: text for that button
+// instead of the three dots.
+export default function OverflowNav({ items, activeId, onSelect, renderItem, itemClass, dotsClass, ariaLabel, className = '', maxShown = Infinity, moreLabel = '' }) {
   const wrap = useRef(null);
   const meas = useRef(null);
   const [count, setCount] = useState(items.length);
@@ -33,19 +35,22 @@ export default function OverflowNav({ items, activeId, onSelect, renderItem, ite
     return () => ro.disconnect();
   }, [key]);
 
-  const shown = items.slice(0, count);
-  const rest = items.slice(count);
+  const n = Math.min(count, maxShown);
+  const shown = items.slice(0, n);
+  const rest = items.slice(n);
   const restActive = rest.some((i) => i.id === activeId);
   const pick = (id) => { setOpen(false); onSelect(id); };
   const Dots = ({ active, ...p }) => (
-    <button type="button" aria-label="More" title="More" className={dotsClass(active)} {...p}><Icon name="more" size={18} strokeWidth={2.4} /></button>
+    <button type="button" aria-label="More" title="More" className={dotsClass(active)} {...p}>
+      {moreLabel ? <><span>{moreLabel}</span><Icon name="chevronDown" size={15} strokeWidth={2.2} /></> : <Icon name="more" size={18} strokeWidth={2.4} />}
+    </button>
   );
   return (
     <div ref={wrap} className={`relative min-w-0 ${className}`}>
       {/* invisible copy, only for measuring */}
       <div ref={meas} aria-hidden="true" className="absolute left-0 top-0 flex whitespace-nowrap invisible pointer-events-none" style={{ width: 'max-content' }}>
         {items.map((i) => <span key={i.id} className={itemClass(true)}>{renderItem(i, true)}</span>)}
-        <span className={dotsClass(false)}><Icon name="more" size={18} strokeWidth={2.4} /></span>
+        <span className={dotsClass(false)}>{moreLabel ? <><span>{moreLabel}</span><Icon name="chevronDown" size={15} strokeWidth={2.2} /></> : <Icon name="more" size={18} strokeWidth={2.4} />}</span>
       </div>
       <div role="tablist" aria-label={ariaLabel} className="flex items-center whitespace-nowrap">
         {shown.map((i) => (

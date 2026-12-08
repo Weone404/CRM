@@ -106,9 +106,9 @@ function Home({ access, go, listings, reloadAll, openProduct }) {
   const todo = [];
   if (!o.connected) todo.push({ tone: '#FF9500', icon: 'lock', text: 'Amazon is not connected yet.', sub: access.is_admin ? 'Add the Amazon keys in Settings, then press Test Connection.' : 'Ask Admin to finish Settings.', btn: access.is_admin && 'Open Settings', to: 'settings' });
   else if (o.last_test && o.last_test !== 'Connected') todo.push({ tone: '#FF3B30', icon: 'alert', text: 'The link to Amazon is not working.', sub: `Last check said: ${o.last_test}.`, btn: access.is_admin && 'Open Settings', to: 'settings' });
-  if (o.pending) todo.push({ tone: '#FF9500', icon: 'check', text: `${o.pending} decision${o.pending > 1 ? 's are' : ' is'} waiting for you.`, sub: 'Nothing goes to Amazon until you approve it.', btn: 'Review', to: 'decisions' });
+  if (o.pending) todo.push({ tone: '#34C759', icon: 'check', text: `${o.pending} change${o.pending > 1 ? 's are' : ' is'} waiting for your approval.`, sub: 'Each one shows whether Amazon accepts it. Nothing goes to Amazon until you approve.', btn: 'Review & approve', to: 'decisions' });
   const probs = (o.open_findings?.blocker || 0) + (o.open_findings?.warning || 0);
-  if (probs) todo.push({ tone: o.open_findings.blocker ? '#FF3B30' : '#FF9500', icon: 'shield', text: `${probs} thing${probs > 1 ? 's' : ''} to fix on your products.`, sub: 'Fixing them helps you show up in search and sell more.', btn: 'See them', to: 'decisions' });
+  if (probs) todo.push({ tone: o.open_findings.blocker ? '#FF3B30' : '#FF9500', icon: 'shield', text: `${probs} thing${probs > 1 ? 's' : ''} to fix on your products.`, sub: 'Open a product to see each problem and how to fix it.', btn: 'See products', to: 'products' });
   if (slow) todo.push({ tone: '#007AFF', icon: 'zap', text: `Fast delivery is not on for ${slow} product${slow > 1 ? 's' : ''}.`, sub: 'Same-day dispatch gives customers an earlier delivery date.', btn: 'Turn on', to: 'products' });
   if (healthBad?.length) todo.push({ tone: '#FF3B30', icon: 'heart', text: 'Your account health needs attention.', sub: `Problem: ${healthBad.join(', ')}.`, btn: 'See health', to: 'health' });
   if (o.rotation_alert) todo.push({ tone: o.rotation_alert <= 7 ? '#FF3B30' : '#FF9500', icon: 'lock', text: `Amazon password (client secret) expires in ${o.rotation_days_left} days.`, sub: 'Make a new one in Seller Central and paste it in Settings.', btn: access.is_admin && 'Open Settings', to: 'settings' });
@@ -116,14 +116,14 @@ function Home({ access, go, listings, reloadAll, openProduct }) {
   const lastAt = Object.values(o.last_sync || {}).map((r) => r.at).filter(Boolean).sort().pop();
   return (
     <div className="space-y-4">
-      <MorningSummary go={go} openProduct={openProduct} />
+      <MorningSummary go={go} openProduct={openProduct}>
       <div className="glass-card p-4">
-        <h3 className="font-bold mb-3">What to do today</h3>
+        <h3 className="font-bold mb-3">To do, most important first</h3>
         {todo.length === 0 ? <div className="text-sm" style={{ color: '#1E7B34' }}>All good. Nothing needs you right now.</div> : (
           <ul className="space-y-2">
             {todo.map((a, i) => (
-              <li key={i} className="flex items-center gap-3 p-3 rounded-2xl" style={{ background: `${a.tone}14`, boxShadow: `inset 0 0 0 0.5px ${a.tone}59` }}>
-                <span className="w-9 h-9 rounded-full grid place-items-center text-white shrink-0" style={{ background: a.tone }}><Icon name={a.icon} size={17} /></span>
+              <li key={i} className="todo-item flex flex-wrap items-center gap-3 p-3 rounded-2xl" style={{ background: `${a.tone}14`, boxShadow: `inset 0 0 0 0.5px ${a.tone}59` }}>
+                <span className="w-8 h-8 rounded-full grid place-items-center text-white text-sm font-bold shrink-0" style={{ background: a.tone }} aria-hidden="true">{i + 1}</span>
                 <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-glass-primary">{a.text}</span>
                   {a.sub && <span className="block text-xs text-glass-secondary">{a.sub}</span>}</span>
                 {a.btn && <button type="button" className="glass-btn px-3 py-1.5 text-sm shrink-0" onClick={() => go(a.to)}>{a.btn}</button>}
@@ -132,6 +132,7 @@ function Home({ access, go, listings, reloadAll, openProduct }) {
           </ul>
         )}
       </div>
+      </MorningSummary>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-glass-muted px-1">
         <span>Data from Amazon updated {lastAt ? ageText(lastAt) : 'never'}{o.waiting_requests > 0 ? ` · ${o.waiting_requests} question(s) waiting for Claude` : ''}</span>
         {access.is_admin && <button disabled={syncing} onClick={sync} className="glass-btn-ghost px-3 py-1.5 text-xs inline-flex items-center gap-1.5"><Icon name="refresh" size={13} />{syncing ? 'Updating…' : 'Update now'}</button>}
@@ -399,10 +400,10 @@ function Settings() {
 
 // ---------------------------------------------------------------- page
 const TABS = [
-  { id: 'home', label: 'Home', icon: 'chart' },
-  { id: 'products', label: 'My Products', icon: 'list' },
-  { id: 'decisions', label: 'Decisions', icon: 'check' },
-  { id: 'sales', label: 'Sales', icon: 'tag' },
+  { id: 'home', label: 'Today', icon: 'chart' },
+  { id: 'products', label: 'Products', icon: 'list' },
+  { id: 'decisions', label: 'Approvals', icon: 'check' },
+  { id: 'sales', label: 'Results', icon: 'tag' },
   { id: 'more', label: 'More', icon: 'more' },
 ];
 const MORE = [
@@ -444,12 +445,12 @@ export default function Amazon({ access }) {
         <h2 className="text-xl font-bold text-glass-primary">Amazon</h2>
         <div className="text-xs text-glass-muted">Nitaniya · Amazon.in · Easy Ship</div>
       </div>
-      {/* Computer: every Amazon page shows when it fits; the rest goes behind ⋯ */}
+      {/* Computer: the four main pages, everything else under "More" */}
       <div className="hidden md:block amz-tabbar p-1">
-        <OverflowNav ariaLabel="Amazon" activeId={view} onSelect={go}
+        <OverflowNav ariaLabel="Amazon" activeId={view} onSelect={go} maxShown={4} moreLabel={sub ? sub.label : 'More'}
           items={[...TABS.filter((t) => t.id !== 'more'), ...more].map((t) => ({ ...t, badge: count[t.id] || 0 }))}
           itemClass={(a) => `amz-tab ${a ? 'is-active' : ''}`}
-          dotsClass={(a) => `nav-dots ${a ? 'is-active' : ''}`}
+          dotsClass={(a) => `amz-tab amz-more ${a ? 'is-active' : ''}`}
           renderItem={(t, a) => <><Icon name={t.icon} size={17} />{t.label}{t.badge > 0 && <span className="amz-badge" style={a ? { background: '#fff', color: '#007AFF' } : undefined}>{t.badge}</span>}</>} />
       </div>
       {/* Phone: four main pages and ⋯ */}
