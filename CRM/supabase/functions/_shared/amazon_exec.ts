@@ -125,3 +125,39 @@ export async function reconcile(rpc: Rpc, api: SpApi, secrets: Record<string, st
   }
   return out;
 }
+
+// ---------------------------------------------------------------- check a WAITING change with Amazon (nothing is sent for real)
+// Same steps 2 and 3 as execute(), for a change nobody has approved yet: is it out of date, and does Amazon's own
+// validation accept it? The answer is stored on the change so Decisions can show it before anyone approves.
+export type Precheck = { state: "ok" | "rejected" | "stale" | "manual" | "error"; message: string; warnings?: string[] };
+
+export async function precheck(rpc: Rpc, api: SpApi, secrets: Record<string, string>, id: string): Promise<Precheck | null> {
+  const q = await rpc("svc_amz_precheck_get", { p_id: id });
+  if (!q) return null;                                         // not waiting any more
+  const save = async (r: Precheck) => { await rpc("svc_amz_precheck_save", { p_id: id, p_result: r }); return r; };
+  if (q.kind === "ads_budget" || !q.sku) return save({ state: "manual", message: "This one is done by hand, Amazon cannot check it." });
+  const seller = secrets.AMZ_SELLER_ID;
+  const mk = secrets.MARKETPLACE_ID || api.marketplaceId;
+  const lang = secrets.LANGUAGE_TAG || "en_IN";
+  const sku = q.seller_sku || q.sku;
+  let live;
+  try { live = parseListing(await api.getListing(seller, sku), sku); }
+  catch (e) { return save({ state: "error", message: `Could not read the product from Amazon: ${String((e as Error).message).slice(0, 200)}` }); }
+  const moved = staleFields(q.before || {}, q.after || {}, live);
+  if (moved.length) return save({ state: "stale", message: `Amazon's ${moved.join(", ")} changed since this was drafted.` });
+  const { patches, notPushed } = buildPatches(q.after || {}, mk, lang, q.before || {});
+  if (!patches.length) return save({ state: "manual", message: `Set by hand in Seller Central: ${notPushed.join(", ")}.` });
+  let preview: any;
+  try { preview = await api.patchListing(seller, sku, q.product_type || live.product_type || "PRODUCT", previewPatches(patches, live.attributes), true); }
+  catch (e) {
+    const msg = e instanceof SpApiError ? `${e.status} ${e.message}` : String(e);
+    // A 4xx is Amazon refusing this change; anything else (throttle, outage) says nothing about the change itself.
+    const refused = e instanceof SpApiError && e.status >= 400 && e.status < 500 && e.status !== 429 && e.status !== 403;
+    return save({ state: refused ? "rejected" : "error", message: msg.slice(0, 400) });
+  }
+  const issues = preview?.issues || [];
+  const errors = issues.filter((i: any) => i.severity === "ERROR").map((i: any) => String(i.message));
+  const warnings = issues.filter((i: any) => i.severity === "WARNING").map((i: any) => String(i.message).slice(0, 200)).slice(0, 5);
+  if (preview?.status === "INVALID" || errors.length) return save({ state: "rejected", message: (errors.join(" | ") || String(preview?.status)).slice(0, 600), warnings });
+  return save({ state: "ok", message: "Amazon accepts this change.", warnings });
+}

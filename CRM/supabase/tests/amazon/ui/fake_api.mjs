@@ -30,6 +30,16 @@ http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/functions/v1/')) {
     const fn = url.pathname.split('/').pop(); calls.push({ fn, args });
     if (fn === 'amazon-settings') return send(res, 200, { status: 'Connected', detail: 'All good (UI test stub).' });
+    if (fn === 'amazon-execute' && args.check) {          // stands in for Amazon's validation: this one is refused
+      const r = { state: 'rejected', message: 'The Item Highlight has prohibited phrases [Anniversary Gift]', warnings: [] };
+      await pool.query('SELECT public.svc_amz_precheck_save($1, $2)', [args.id, JSON.stringify(r)]);
+      return send(res, 200, r);
+    }
+    if (fn === 'amazon-execute' && args.check_all) {      // ...and every other waiting change is accepted
+      const ids = (await pool.query('SELECT unnest(public.svc_amz_precheck_list(25)) id')).rows.map((x) => x.id);
+      for (const id of ids) await pool.query('SELECT public.svc_amz_precheck_save($1, $2)', [id, JSON.stringify({ state: 'ok', message: 'Amazon accepts this change.', warnings: [] })]);
+      return send(res, 200, { checked: ids.length, waiting: ids.length, ok: ids.length });
+    }
     if (fn === 'amazon-execute') return send(res, 200, { status: 'executing' });
     if (fn === 'amazon-upload') return send(res, 200, { url: `https://example.invalid/amazon-images/test/${calls.length}.png` });
     if (fn === 'amazon-sync') return send(res, 200, { status: 'ok', results: [{ job: 'listings', status: 'ok' }] });

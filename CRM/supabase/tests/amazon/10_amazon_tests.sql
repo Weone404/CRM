@@ -1245,4 +1245,34 @@ BEGIN
 END $$;
 RESET ROLE;
 
+
+-- PC (135): checked with Amazon before approval
+DO $$
+DECLARE a uuid; b uuid; g jsonb; v_sku text;
+BEGIN
+  SELECT sku INTO v_sku FROM public.amazon_listings WHERE NOT is_parent ORDER BY sku LIMIT 1;
+  INSERT INTO public.amazon_change_queue (kind, sku, summary, before, after, status, created_by_type) VALUES ('listing', v_sku, 'pc one', '{"title": "x"}', '{"title": "PC name one"}', 'pending', 'user') RETURNING id INTO a;
+  INSERT INTO public.amazon_change_queue (kind, sku, summary, before, after, status, created_by_type) VALUES ('listing', v_sku, 'pc two', '{}', '{"description": "d"}', 'pending', 'user') RETURNING id INTO b;
+  UPDATE public.amazon_change_queue SET status = 'rejected' WHERE id = b;  -- a new row always starts as waiting
+  SET ROLE service_role;
+  g := public.svc_amz_precheck_get(a);
+  PERFORM pg_temp.ok(g->>'seller_sku' = v_sku AND g ? 'product_type' AND public.svc_amz_precheck_get(b) IS NULL, 'PC01 only a waiting change can be checked; it carries what the checker needs');
+  PERFORM pg_temp.ok(a = ANY (public.svc_amz_precheck_list(60)) AND NOT (b = ANY (public.svc_amz_precheck_list(60))), 'PC02 unchecked waiting changes are listed');
+  PERFORM public.svc_amz_precheck_save(a, '{"state": "rejected", "message": "Prohibited phrase", "warnings": []}');
+  PERFORM public.svc_amz_precheck_save(b, '{"state": "ok", "message": "x"}');
+  PERFORM pg_temp.fails(format('SELECT public.svc_amz_precheck_save(%L, %L)', a, '{"state": "hacked"}'), '%Unknown check result%', 'PC03 only known results are stored');
+  RESET ROLE;
+  PERFORM pg_temp.ok((SELECT precheck->>'state' = 'rejected' AND precheck ? 'checked_at' FROM public.amazon_change_queue WHERE id = a)
+    AND (SELECT precheck IS NULL FROM public.amazon_change_queue WHERE id = b) AND NOT (a = ANY (public.svc_amz_precheck_list(60))),
+    'PC04 the answer is stored on the waiting change only, and it is not asked again');
+  PERFORM pg_temp.ok((SELECT status FROM public.amazon_change_queue WHERE id = a) = 'pending', 'PC05 checking never approves or sends anything');
+  UPDATE public.amazon_change_queue SET after = '{"title": "PC name edited"}' WHERE id = a;
+  PERFORM pg_temp.ok((SELECT precheck IS NULL FROM public.amazon_change_queue WHERE id = a), 'PC06 an edited change must be checked again');
+  SET ROLE authenticated; PERFORM set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-00000000000a', false);
+  PERFORM pg_temp.fails(format('SELECT public.svc_amz_precheck_save(%L, %L)', a, '{"state": "ok"}'), '%permission denied%', 'PC07 the browser cannot write a check result');
+  RESET ROLE;
+  UPDATE public.amazon_change_queue SET status = 'cancelled' WHERE id = a;
+END $$;
+RESET ROLE;
+
 \echo ALL SQL TESTS PASSED

@@ -147,6 +147,32 @@ function KeywordChips({ c, can, onChanged }) {
   );
 }
 
+// What Amazon's own validation says about a waiting change (asked before anyone approves; nothing is sent for real).
+function AmazonCheck({ c, onChanged }) {
+  const [busy, setBusy] = useState(false);
+  const p = c.precheck;
+  const check = async () => {
+    setBusy(true);
+    try { const r = await edge('amazon-execute', { id: c.id, check: true }); if (r?.state === 'gone') showToast(r.message, 'info'); onChanged?.(); }
+    catch (e) { showToast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const tone = { ok: '#1E7B34', rejected: '#C4261D', stale: '#B25E00', manual: '#7A2EA8', error: '#6E6E73' }[p?.state] || '#6E6E73';
+  const text = !p ? 'Not checked with Amazon yet.'
+    : p.state === 'ok' ? 'Amazon accepts this change.'
+    : p.state === 'rejected' ? `Amazon would reject this: ${p.message}`
+    : p.state === 'stale' ? `Out of date: ${p.message}`
+    : p.state === 'manual' ? p.message
+    : `Could not check with Amazon (${p.message}).`;
+  return (
+    <div className="mt-2 text-xs flex flex-wrap items-baseline gap-x-2" data-precheck={p?.state || 'none'}>
+      <span style={{ color: tone }}>{p?.state === 'ok' ? '✓ ' : ''}{text}{p?.checked_at ? ` Checked ${ageText(p.checked_at)}.` : ''}</span>
+      <button type="button" className="underline text-glass-muted" disabled={busy} onClick={check}>{busy ? 'Checking…' : p ? 'Check again' : 'Check with Amazon'}</button>
+      {p?.state === 'ok' && (p.warnings || []).length > 0 && <span className="w-full" style={{ color: '#B25E00' }}>Amazon notes: {p.warnings.join(' · ')}</span>}
+    </div>
+  );
+}
+
 function DecisionCard({ c, access, busy, onApprove, onChanged, openProduct }) {
   const [mode, setMode] = useState('');
   const st = STATUS_STYLE[c.status] || {};
@@ -197,6 +223,7 @@ function DecisionCard({ c, access, busy, onApprove, onChanged, openProduct }) {
       {pending && <KeywordChips c={c} can={access.can_approve} onChanged={onChanged} />}
       {(c.guard_result?.blockers || []).length > 0 && pending && <div className="mt-2 text-xs" style={{ color: '#C4261D' }}>Can't approve: {c.guard_result.blockers.map((b) => b.message).join(' ')}</div>}
       {(c.guard_result?.warnings || []).length > 0 && pending && <div className="mt-2 text-xs" style={{ color: '#B25E00' }}>Heads up: {c.guard_result.warnings.map((b) => b.message).join(' ')}</div>}
+      {pending && <AmazonCheck c={c} onChanged={onChanged} />}
       {c.error && <div className="mt-2 text-xs" style={{ color: c.status === 'needs_manual' ? '#7A2EA8' : '#C4261D' }}>{c.status === 'failed' ? 'Amazon said: ' : ''}{c.error}</div>}
       {c.reject_reason && !pending && <div className="mt-2 text-xs text-glass-muted">Reason: {c.reject_reason}</div>}
       {mode === 'edit' && <EditBox c={c} onDone={() => { setMode(''); onChanged(); }} onCancel={() => setMode('')} />}
@@ -394,7 +421,22 @@ export function Decisions({ access, onChange, openProduct }) {
   const shownCats = cat === 'all' ? cats : cats.filter(([k]) => k === cat);
   const toggleCat = (k) => setClosed((s0) => { const n = new Set(s0); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const pend = all.filter((c) => c.status === 'pending');
-  const safe = bestOnly.filter((c) => c.status === 'pending' && c.guard_result?.ok && !c.needs_second_confirm);
+  // "Safe" also means Amazon has not already said no: a change its validation rejects, or that is out of date, is left for a look.
+  const safe = bestOnly.filter((c) => c.status === 'pending' && c.guard_result?.ok && !c.needs_second_confirm && !['rejected', 'stale'].includes(c.precheck?.state));
+  const unchecked = pend.filter((c) => c.sku && !c.precheck).length;
+  const checkAll = async () => {
+    setBusy('check');
+    try {
+      let total = 0, bad = 0;
+      for (let i = 0; i < 6; i++) {                       // 25 per call
+        const r = await edge('amazon-execute', { check_all: true });
+        total += r.checked || 0; bad += (r.rejected || 0) + (r.stale || 0);
+        if (!r.checked || (r.waiting || 0) < 25) break;
+      }
+      showToast(total ? `Checked ${total} with Amazon${bad ? `: ${bad} would not go through (see the red notes)` : ': all accepted'}.` : 'Everything is already checked.', bad ? 'error' : 'success');
+    } catch (e) { showToast(e.message, 'error'); }
+    setBusy(''); refresh();
+  };
   const warned = safe.filter((c) => (c.guard_result?.warnings || []).length).length;
   const approveAll = async (list = safe, label = '') => {
     const warnedIn = list.filter((c) => (c.guard_result?.warnings || []).length).length;
@@ -447,6 +489,8 @@ export function Decisions({ access, onChange, openProduct }) {
           {[['open', `Waiting${bestOnly.filter((c) => c.status === 'pending').length ? ` (${bestOnly.filter((c) => c.status === 'pending').length})` : ''}`], ['done', 'Done'], ['rejected', 'Rejected']].map(([v, l]) => (
             <button key={v} type="button" aria-pressed={status === v} onClick={() => setStatus(v)} className={`px-3 py-1.5 rounded-lg text-sm ${status === v ? 'bg-white font-semibold shadow-sm' : ''}`}>{l}</button>))}
         </div>
+        {access.can_approve && status === 'open' && unchecked > 0 && (
+          <button type="button" className="glass-btn-ghost px-3 py-2 text-sm font-semibold" disabled={!!busy} onClick={checkAll}>{busy === 'check' ? 'Checking…' : `Check ${unchecked} with Amazon`}</button>)}
         {access.can_approve && status === 'open' && safe.length > 1 && (
           <button type="button" className="px-4 py-2 rounded-xl text-sm font-semibold text-white" style={{ background: '#34C759' }} disabled={!!busy} onClick={() => approveAll(safe)}>{busy === 'all' ? 'Sending…' : `Approve all safe (${safe.length})`}</button>)}
       </div>

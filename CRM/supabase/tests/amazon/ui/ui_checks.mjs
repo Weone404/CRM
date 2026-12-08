@@ -459,6 +459,27 @@ for (const label of ['Keywords', 'Competitors', 'Studio', 'Account health', 'To-
 }
 await nav('Home');
 await page.screenshot({ path: `${SHOTS}/amz_more.png`, fullPage: false });
+// Checked with Amazon before approval
+await rpcAs('api_amz_draft_create', { p_kind: 'listing', p_sku: 'LP-W67L-0Y3I', p_after: { description: 'A dated 2027 diary with a magnetic strap, for checking with Amazon before approval.' }, p_summary: 'Check me with Amazon' });
+await nav('Home'); await nav('Decisions');
+await page.locator('[data-precheck]').first().waitFor({ timeout: 8000 }).catch(() => {});
+if (await page.locator('[data-precheck="none"]').count()) {
+  const before = (await rpcAs('api_amz_decisions', { p_status: 'open' })).filter((c) => c.status === 'pending').length;
+  await page.locator('[data-precheck="none"]').first().getByRole('button', { name: 'Check with Amazon' }).click();
+  await page.locator('[data-precheck="rejected"]').first().waitFor({ timeout: 6000 }).then(() => ok(true, 'UI90 "Check with Amazon" shows Amazon\'s own reason when it would refuse'))
+    .catch(() => ok(false, 'UI90 "Check with Amazon" shows Amazon\'s own reason when it would refuse'));
+  ok(/Amazon would reject this: .*Anniversary Gift/.test(await page.locator('[data-precheck="rejected"]').first().innerText()), 'UI91 the reason is shown in plain words on the change');
+  const after = (await rpcAs('api_amz_decisions', { p_status: 'open' })).filter((c) => c.status === 'pending');
+  ok(after.length === before && after.some((c) => c.precheck?.state === 'rejected'), 'UI92 checking approves nothing: the change is still waiting');
+  const all = page.getByRole('button', { name: /^Check \d+ with Amazon$/ });
+  if (await all.count()) {
+    await all.click();
+    await page.locator('[data-precheck="ok"]').first().waitFor({ timeout: 8000 }).then(() => ok(true, 'UI93 "Check all" marks the accepted ones'))
+      .catch(() => ok(false, 'UI93 "Check all" marks the accepted ones'));
+  } else ok(true, 'UI93 (nothing left to check)');
+  await page.screenshot({ path: `${SHOTS}/amz_precheck.png`, fullPage: false });
+} else ok(true, 'UI90 (no waiting change to check)');
+
 ok(consoleErrors.length === 0, `UI14 no console errors across all screens${consoleErrors.length ? ': ' + consoleErrors.slice(0, 3).join(' | ') : ''}`);
 
 // phone

@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { SpApi, LwaError, testConnection, buildPatches, parseListing, parseCompetitiveSummary, parseSalesTraffic,
   parseOrdersReport, parseOrder, parseOrderItems, parseFeedbackReport, parsePerformance, istDayRange, istDay } from "../../functions/_shared/amazon.ts";
-import { execute, reconcile, staleFields } from "../../functions/_shared/amazon_exec.ts";
+import { precheck, execute, reconcile, staleFields } from "../../functions/_shared/amazon_exec.ts";
 
 type Step = { status: number; body?: unknown; headers?: Record<string, string> } | Error;
 function fakeAmazon(script: Record<string, Step[]>) {
@@ -448,5 +448,50 @@ describe("previewPatches (Amazon refuses merge in VALIDATION_PREVIEW)", () => {
     const pv = previewPatches(patches, {});
     expect(pv.find((p: any) => p.path.endsWith("fulfillment_availability")).value).toEqual([{ fulfillment_channel_code: "DEFAULT", lead_time_to_ship_max_days: 3 }]);
     expect(pv.find((p: any) => p.path.endsWith("item_name")).op).toBe("replace");
+  });
+});
+
+describe("precheck: ask Amazon about a WAITING change (nothing sent for real)", () => {
+  const pre = (ch: any) => { const saved: any[] = []; const calls: string[] = [];
+    const rpc = async (fn: string, args: any = {}) => { calls.push(fn); if (fn === "svc_amz_precheck_get") return ch; if (fn === "svc_amz_precheck_save") saved.push(args.p_result); return null; };
+    return { rpc, saved, calls }; };
+  const L = "GET /listings/2021-08-01/items/A1SELLER0001/69-E0DG-L8W8", P = "PATCH /listings/2021-08-01/items/A1SELLER0001/69-E0DG-L8W8?preview";
+  test("accepted -> ok; only the preview is sent, never a real PATCH, never a claim", async () => {
+    const d = pre(change({ title: "Nitaniya 2027 Diary B5 PU Leather" }));
+    const { fetch, log } = fakeAmazon({ LWA: [LWA_OK], [L]: [listing("Old title")], [P]: [{ status: 200, body: { status: "VALID", issues: [{ severity: "WARNING", message: "Image is small" }] } }] });
+    const r = await precheck(d.rpc, mkApi(fetch), secrets, "c1");
+    expect(r).toMatchObject({ state: "ok", warnings: ["Image is small"] });
+    expect(log.filter((l) => l.method === "PATCH" && !l.url.includes("mode=")).length).toBe(0);
+    expect(d.calls).not.toContain("svc_amz_claim"); expect(d.calls).not.toContain("svc_amz_finish");
+    expect(d.saved[0].state).toBe("ok");
+  });
+  test("Amazon's own reason is kept when it refuses", async () => {
+    const d = pre(change({ title: "Anniversary Gift Diary" }));
+    const { fetch } = fakeAmazon({ LWA: [LWA_OK], [L]: [listing("Old title")],
+      [P]: [{ status: 200, body: { status: "INVALID", issues: [{ severity: "ERROR", message: "The Item Highlight has prohibited phrases [Anniversary Gift]" }] } }] });
+    const r = await precheck(d.rpc, mkApi(fetch), secrets, "c1");
+    expect(r?.state).toBe("rejected"); expect(r?.message).toContain("Anniversary Gift");
+  });
+  test("out of date -> stale, and Amazon is not asked to validate", async () => {
+    const d = pre(change({ title: "New" }));
+    const { fetch, log } = fakeAmazon({ LWA: [LWA_OK], [L]: [listing("Changed in Seller Central")] });
+    expect((await precheck(d.rpc, mkApi(fetch), secrets, "c1"))?.state).toBe("stale");
+    expect(log.filter((l) => l.method === "PATCH").length).toBe(0);
+  });
+  test("a 400 is a refusal; an outage is 'error' (says nothing about the change); gone change -> null", async () => {
+    const d = pre(change({ handling_days: 2 }, { handling_days: null }));
+    const a = fakeAmazon({ LWA: [LWA_OK], [L]: [listing("Old title")], [P]: [{ status: 400, body: { errors: [{ code: "InvalidInput", message: "Invalid operation found in patch" }] } }] });
+    expect((await precheck(d.rpc, mkApi(a.fetch), secrets, "c1"))?.state).toBe("rejected");
+    const d2 = pre(change({ title: "New" }));
+    const b = fakeAmazon({ LWA: [LWA_OK], [L]: [{ status: 503, body: {} }, { status: 503, body: {} }, { status: 503, body: {} }, { status: 503, body: {} }, { status: 503, body: {} }] });
+    expect((await precheck(d2.rpc, mkApi(b.fetch), secrets, "c1"))?.state).toBe("error");
+    expect(await precheck(pre(null).rpc, mkApi(b.fetch), secrets, "c1")).toBeNull();
+  });
+  test("dispatch time: the preview carries a replace, not a merge", async () => {
+    const d = pre(change({ handling_days: 2 }, { handling_days: null }));
+    const { fetch, log } = fakeAmazon({ LWA: [LWA_OK], [L]: [listing("Old title")], [P]: [{ status: 200, body: { status: "VALID", issues: [] } }] });
+    expect((await precheck(d.rpc, mkApi(fetch), secrets, "c1"))?.state).toBe("ok");
+    const raw: any = log.find((l) => l.method === "PATCH")!.body; const sent = typeof raw === "string" ? JSON.parse(raw) : raw;
+    expect(sent.patches.every((p: any) => p.op !== "merge")).toBe(true);
   });
 });
