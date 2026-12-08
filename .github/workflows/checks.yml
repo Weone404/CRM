@@ -1,0 +1,65 @@
+name: Checks
+
+# Runs on every push and pull request: code checker, production build and the unit tests of every module.
+# Needs no secrets, so it is safe on this public repository (pull requests from forks included).
+# Not covered here yet: the database (SQL) and screen (browser) test suites under CRM/supabase/tests/*/run*.sh.
+
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (checker + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: CRM/frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: CRM/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  unit:
+    name: Unit tests (server functions + tools)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: CRM
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: oven-sh/setup-bun@v2
+      - name: Deno tests (ads, content, google business, whatsapp, website, instagram)
+        run: deno test --allow-read --allow-env --allow-net --no-check $(grep -L "bun:test" supabase/tests/*/*.test.ts supabase/functions/ig-dm/ig_dm_test.ts)
+      - name: Bun tests (amazon)
+        run: bun test $(grep -l "bun:test" supabase/tests/*/*.test.ts)
+      - name: Node tests (ads agents, whatsapp gateway)
+        run: |
+          node --test tools/ads-agents/agents.test.mjs
+          node tools/wa-gateway/test.mjs
