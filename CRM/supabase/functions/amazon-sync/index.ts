@@ -9,6 +9,7 @@ import { SpApi, SpApiError, LwaError, parseListing, parseCompetitiveSummary, par
 import { execute, reconcile } from "../_shared/amazon_exec.ts";
 import { asUser, cors, cronOk, json, HttpError, loadApi, rpc, scrub } from "../_shared/amazon_deno.ts";
 
+const PRICING_GAP_MS = Number(Deno.env.get("AMZ_PRICING_GAP_MS") ?? 31_000);   // see pricing()
 const DEADLINE_MS = 120_000;            // stay inside the Edge Function wall-clock limit
 const started = () => Date.now();
 
@@ -44,18 +45,26 @@ async function listings(api: SpApi, s: Record<string, string>, t0: number) {
 
 async function pricing(api: SpApi, s: Record<string, string>, t0: number) {
   const asins: string[] = await rpc("svc_amz_competitor_asins");
-  let n = 0;
-  for (let i = 0; i < asins.length && i < 60 && Date.now() - t0 < DEADLINE_MS; i += 20) {
-    const chunk = asins.slice(i, i + 20);
-    const r = await api.competitiveSummary(chunk);       // ~1 call / 30 s; 429 waits are handled inside SpApi
-    n += await rpc("svc_amz_upsert_pricing", { p_items: parseCompetitiveSummary(r, s.AMZ_SELLER_ID) });
+  let n = 0, skipped = 0, lastErr = "";
+  // Amazon allows ONE competitiveSummary call per 30 seconds (0.033 requests/second, burst 1; 20 ASINs per call).
+  // Calls are spaced 31 s apart, our own products first; a group that still fails is skipped, not fatal.
+  for (let i = 0; i < asins.length && i < 60; i += 20) {
+    if (i > 0) {
+      if (Date.now() - t0 + PRICING_GAP_MS > DEADLINE_MS) break;
+      await new Promise((r) => setTimeout(r, PRICING_GAP_MS));
+    }
+    try {
+      const r = await api.competitiveSummary(asins.slice(i, i + 20));
+      n += await rpc("svc_amz_upsert_pricing", { p_items: parseCompetitiveSummary(r, s.AMZ_SELLER_ID) });
+    } catch (e) { skipped++; lastErr = String(e instanceof Error ? e.message : e).slice(0, 160); }
   }
+  if (!n && skipped) throw new Error(lastErr || "Price check failed");
   const comp = asins.filter(Boolean).slice(0, 20);
   if (comp.length && Date.now() - t0 < DEADLINE_MS) {
     try { await rpc("svc_amz_upsert_catalog", { p_items: parseCatalog(await api.catalogItems(comp)) }); } catch (e) { console.log("catalog skipped", String(e).slice(0, 200)); }
   }
   await rpc("svc_amz_audit");
-  return { items: n };
+  return { items: n, detail: skipped ? `${skipped} group(s) skipped: ${lastErr}` : undefined };
 }
 
 async function executeJob(api: SpApi, s: Record<string, string>, t0: number) {
@@ -240,6 +249,7 @@ async function market(api: SpApi, _s: Record<string, string>, t0: number) {
   const watched: string[] = await rpc("svc_amz_market_watched");
   let priced = 0;
   for (let i = 0; i < watched.length && i < 40 && Date.now() - t0 < DEADLINE_MS; i += 20) {
+    if (i > 0) await new Promise((r) => setTimeout(r, PRICING_GAP_MS));     // one call per 30 s (see pricing())
     try { priced += await rpc("svc_amz_upsert_pricing", { p_items: parseCompetitiveSummary(await api.competitiveSummary(watched.slice(i, i + 20)), _s.AMZ_SELLER_ID) }); }
     catch (e) { console.log("market prices skipped", String(e).slice(0, 200)); break; }
   }
