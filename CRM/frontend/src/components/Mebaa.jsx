@@ -124,7 +124,7 @@ export default function Mebaa({ access: shellAccess }) {
 
       {view === 'overview' && <Overview {...{ companies, meetings, followups, dnc, manage, byId, inds, go, setOpenId, setMeeting, sendPriorityA, sendDue }} />}
       {view === 'companies' && <Companies {...{ companies, inds, manage, route, setOpenId, startRun }} />}
-      {view === 'pipeline' && <Pipeline {...{ companies, setOpenId, patchCompany }} />}
+      {view === 'pipeline' && <Pipeline {...{ companies, inds, setOpenId, patchCompany }} />}
       {view === 'meetings' && <Meetings {...{ meetings, byId, route, setMeeting }} />}
       {view === 'followups' && <Followups {...{ followups, manage, setOpenId, startRun, sendDue }} />}
       {view === 'settings' && <Settings access={access} board={board} onChanged={() => load({ quiet: true })} />}
@@ -337,7 +337,7 @@ function CompanyRow({ c, ind, onOpen }) {
 }
 
 // ---------------------------------------------------------------------------------------------------- Pipeline
-function Pipeline({ companies, setOpenId, patchCompany }) {
+function Pipeline({ companies, inds, setOpenId, patchCompany }) {
   const wide = useWide();
   const [stage, setStage] = useState('emailed');
   const [over, setOver] = useState('');
