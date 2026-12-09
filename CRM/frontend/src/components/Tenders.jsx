@@ -129,7 +129,7 @@ export default function Tenders({ access: shellAccess }) {
   useEffect(() => { setCursor(-1); }, [key]);
 
   const refreshNow = async () => {
-    if (!(await confirmDialog('Refresh from TenderDetail now?', { message: 'Signs in once and reads your saved queries. Allowed once an hour; takes about a minute.', confirmText: 'Refresh' }))) return;
+    if (!(await confirmDialog('Fetch new tenders from TenderDetail now?', { message: 'Signs in once and reads your saved queries. Allowed once an hour; takes about a minute.', confirmText: 'Fetch' }))) return;
     try {
       await tdFn('refresh');
       showToast('Refreshing from TenderDetail… new tenders appear in about a minute', 'success');
@@ -168,7 +168,7 @@ export default function Tenders({ access: shellAccess }) {
         </div>
         <div className="flex items-center gap-2">
           {access.can_manage && view === 'list' && (
-            <button type="button" className="td-btn td-btn-plain td-btn-sm" onClick={refreshNow}><Icon name="refresh" size={16} />Refresh now</button>
+            <button type="button" className="td-btn td-btn-plain td-btn-sm" onClick={refreshNow} title="Sign in to TenderDetail and fetch new tenders now (once an hour)"><Icon name="refresh" size={16} />Fetch from TenderDetail</button>
           )}
           <button type="button" className="td-btn td-btn-plain td-btn-sm" onClick={() => navigate('tenders', view === 'settings' ? null : 'settings')}>
             <Icon name={view === 'settings' ? 'list' : 'settings'} size={16} />{view === 'settings' ? 'Tenders' : 'Settings'}
@@ -263,7 +263,12 @@ export default function Tenders({ access: shellAccess }) {
           )}
 
           <div className="flex items-center justify-between mb-2 px-1">
-            <span className="td-note">{loading && !list.rows.length ? 'Loading…' : `${list.total} tender${list.total === 1 ? '' : 's'}${loading ? ' · updating…' : ''}`}</span>
+            <span className="flex items-center gap-2">
+              <span className="td-note">{loading && !list.rows.length ? 'Loading…' : `${list.total} tender${list.total === 1 ? '' : 's'}${loading ? ' · updating…' : ''}`}</span>
+              <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => { loadMeta(); load(); }} disabled={loading} title="Reload the list from the CRM (does not contact TenderDetail)">
+                <Icon name="refresh" size={15} />{loading ? 'Reloading…' : 'Reload'}
+              </button>
+            </span>
             <span className="flex items-center gap-2">
               {list.hidden > 0 && <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => setF({ show_hidden: true })}>{list.hidden} hidden by hide words · show</button>}
               {f.show_hidden && <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => setF({ show_hidden: false })}>Hide them again</button>}
