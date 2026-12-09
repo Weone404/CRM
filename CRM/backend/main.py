@@ -115,7 +115,10 @@ mongo_scheduler = None
 async def lifespan(app: FastAPI):
     global scheduler, mongo_scheduler
     scheduler = start_sla_monitor()
-    mongo_scheduler = start_mongo_bridge()
+    # Website leads are imported by the Supabase cron (crm-mongo-import, every 2 min, with a lease).
+    # This older 60 s poller is off unless MONGO_BRIDGE=on, so the two no longer race each other.
+    if os.environ.get("MONGO_BRIDGE", "off").lower() == "on":
+        mongo_scheduler = start_mongo_bridge()
     # Reuse the SLA scheduler (do NOT start a second one): run the attendance
     # retention purge on the 1st of every month at 02:00 Asia/Kolkata.
     scheduler.add_job(
