@@ -87,6 +87,8 @@ export default function Tenders({ access: shellAccess }) {
     } catch (e) { showToast(friendly(e), 'error'); } finally { setMore(false); }
   };
   const setF = (patch) => navigate('tenders', null, paramsFrom({ ...f, ...patch }), { replace: true, scroll: false });
+  // Tiles show exactly what they count: they start from a clean list instead of adding to the filters already set.
+  const only = (patch) => navigate('tenders', null, paramsFrom({ ...filtersFrom({}), sort: f.sort, ...patch }), { replace: true, scroll: false });
   const open = (tdr) => setParams({ tdr });
   const close = () => setParams({ tdr: undefined });
   const patchRow = (row) => setList((l) => ({ ...l, rows: l.rows.map((r) => (r.tdr === row.tdr ? { ...r, ...row } : r)) }));
@@ -186,12 +188,12 @@ export default function Tenders({ access: shellAccess }) {
       {view === 'settings' ? <TenderSettings access={access} onChanged={() => { loadMeta(); }} /> : (
         <>
           <div className="td-tiles mb-4">
-            <Tile n={counts.live} l="Live tenders" on={() => setF({ status: 'live', within: '', new_only: false, stages: [] })} />
-            <Tile n={counts.new_today} l="New today" on={() => setF({ sort: 'newest', status: 'live' })} />
-            <Tile n={counts.unseen} l="Not opened yet" on={() => setF({ new_only: true, status: 'live' })} />
-            <Tile n={counts.closing_48h} l="Closing in 48h" tone="#C62828" on={() => setF({ within: '2', status: 'live' })} />
-            <Tile n={counts.in_progress} l="In progress" on={() => setF({ stages: ['reviewing', 'interested', 'preparing_bid'], status: 'live' })} />
-            <Tile n={counts.auctions} l="Auctions" on={() => setF({ auction: true, status: 'live' })} />
+            <Tile n={counts.live} l="Live tenders" on={() => only({})} />
+            <Tile n={counts.new_today} l="New today" on={() => only({ sort: 'newest' })} />
+            <Tile n={counts.unseen} l="Not opened yet" on={() => only({ new_only: true })} />
+            <Tile n={counts.closing_48h} l="Closing in 48h" tone="#C62828" on={() => only({ within: '2' })} />
+            <Tile n={counts.in_progress} l="In progress" on={() => only({ stages: ['reviewing', 'interested', 'preparing_bid'] })} />
+            <Tile n={counts.auctions} l="Auctions" on={() => only({ auction: true })} />
           </div>
 
           <div className="td-chips mb-2" role="toolbar" aria-label="Saved queries">
@@ -279,7 +281,12 @@ export default function Tenders({ access: shellAccess }) {
 
           {!loading && !list.rows.length && !err ? (
             <Empty title={lastRun ? 'No tenders match' : 'No tenders yet'} icon="search">
-              {lastRun ? 'Try fewer filters.' : 'The first sync fills this list. Admin: save the TenderDetail sign-in in Settings, then press Refresh now.'}
+              {lastRun ? (
+                <span className="flex flex-col items-center gap-2">
+                  <span>{activeFilters || f.query_id || f.auction || f.q ? 'Some filters are on.' : 'Nothing here right now.'}</span>
+                  {(activeFilters || f.query_id || f.auction || f.q) ? <button type="button" className="td-btn td-btn-sm td-btn-soft" onClick={() => navigate('tenders', null, {}, { replace: true, scroll: false })}>Clear all filters</button> : null}
+                </span>
+              ) : 'The first sync fills this list. Admin: save the TenderDetail sign-in in Settings, then press Fetch from TenderDetail.'}
             </Empty>
           ) : (
             <div className="td-cards">
