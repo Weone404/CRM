@@ -55,6 +55,7 @@ const AdsLeads = lazy(() => import('./components/AdsLeads'));
 const WhatsApp = lazy(() => import('./components/WhatsApp'));
 const Fleet = lazy(() => import('./components/Fleet'));
 const Mebaa = lazy(() => import('./components/Mebaa'));
+const Tenders = lazy(() => import('./components/Tenders'));
 
 // Tabs the birthday popup is allowed to appear over: the landing tab plus the
 // two people-facing views. Anywhere else it would be an interruption.
@@ -182,6 +183,13 @@ export default function App() {
     return loadAccess('api_mebaa_access', employee, setMebaaAccess);
   }, [employee]);
   const canAccessMebaa = USE_SUPABASE && !!mebaaAccess?.can_view;
+  // Tenders (Supabase backend only): Admin, plus people Admin grants in Tenders > Settings > Who can open Tenders.
+  const [tdAccess, setTdAccess] = useState(null);
+  useEffect(() => {
+    if (!employee || !USE_SUPABASE) { setTdAccess(null); return undefined; }
+    return loadAccess('api_td_access', employee, setTdAccess);
+  }, [employee]);
+  const canAccessTenders = USE_SUPABASE && !!tdAccess?.can_view;
   // Chats waiting for a person: the WhatsApp badge in the navigation (once a minute, only while the CRM is on screen).
   const [waNeeds, setWaNeeds] = useState(0);
   useEffect(() => {
@@ -364,6 +372,7 @@ export default function App() {
     canAccessWa && { id: 'whatsapp', label: 'WhatsApp', icon: 'chat' },
     canAccessFleet && { id: 'fleet', label: 'Fleet', icon: 'plane' },
     canAccessMebaa && { id: 'mebaa', label: 'MEBAA', icon: 'send' },
+    canAccessTenders && { id: 'tenders', label: 'Tenders', icon: 'policy' },
     USE_SUPABASE && department === 'Admin' && { id: 'connections', label: 'Connections & keys', icon: 'lock' },
     USE_SUPABASE && department === 'Admin' && { id: 'settings', label: 'Settings', icon: 'settings' },
     isEmployeeSession && { id: 'profile', label: 'My Profile', icon: 'profile' },
@@ -481,7 +490,7 @@ export default function App() {
       <ErrorBoundary name={tabs.find((t) => t.id === activeTab)?.label || { website: 'Website', gbp: 'Google My Business', ads: 'Google Ads' }[activeTab]} resetKey={activeTab}>
         {activeTab === 'home' && (
           <Home employee={employee} leads={leads} followups={followups} leadsReady={leadsReady}
-            canAccessLeads={canAccessLeads} canAccessAds={canAccessAds} canOpenKeys={USE_SUPABASE && department === 'Admin'} canFleet={canAccessFleet} onOpenTab={(tab, sec, params) => navigate(tab, sec, params)} />
+            canAccessLeads={canAccessLeads} canAccessAds={canAccessAds} canOpenKeys={USE_SUPABASE && department === 'Admin'} canFleet={canAccessFleet} canTenders={canAccessTenders} onOpenTab={(tab, sec, params) => navigate(tab, sec, params)} />
         )}
         {activeTab === 'leads' && canAccessLeads && staleSince > 0 && !leadsError && (
           <div className="crm-stale mb-4" role="status">
@@ -573,6 +582,7 @@ export default function App() {
           {activeTab === 'whatsapp' && canAccessWa && <WhatsApp access={waAccess} />}
           {activeTab === 'fleet' && canAccessFleet && <Fleet access={fleetAccess} />}
           {activeTab === 'mebaa' && canAccessMebaa && <Mebaa access={mebaaAccess} />}
+          {activeTab === 'tenders' && canAccessTenders && <Tenders access={tdAccess} />}
           {activeTab === 'settings' && USE_SUPABASE && department === 'Admin' && <div className="space-y-4">{accountCard}<PhoneApp notifications={canAccessAmazon} /><BusinessEmail />
             <button type="button" onClick={() => navigate('connections')} className="glass-card tile-link w-full p-4 flex items-center justify-between gap-3 text-left">
               <span><span className="block font-semibold text-glass-primary">API keys, tokens and connections</span><span className="block text-sm text-glass-secondary">Now all in one place: Setup &gt; Connections &amp; keys</span></span>
