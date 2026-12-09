@@ -132,7 +132,7 @@ async function selfUpdate() {
     const code = await res.text();
     const { readFileSync: rf, writeFileSync: wf } = await import("node:fs");
     if (code.length < 2000 || code === rf(SELF, "utf8") || !code.includes("Nitaniya Live Claude helper")) return;
-    const tmp = `${SELF}.new`;
+    const tmp = SELF.replace(/\.mjs$/, ".new.mjs");   // keep .mjs: newer Node refuses --check on unknown extensions
     wf(tmp, code);
     const ok = await new Promise((r) => spawn(process.execPath, ["--check", tmp]).on("close", (c) => r(c === 0)));
     if (!ok) return;
