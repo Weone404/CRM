@@ -18,7 +18,8 @@ const CONF = join(HOME, ".nitaniya-bridge");
 const TOKEN = readFileSync(join(CONF, "token"), "utf8").trim();
 const URL_ = process.env.BRIDGE_URL || "https://syytqcadmtgowckdnbqh.supabase.co/functions/v1/amazon-bridge";
 const CLAUDE = process.env.CLAUDE_BIN || (existsSync(join(CONF, "claude-path")) ? readFileSync(join(CONF, "claude-path"), "utf8").trim() : "claude");
-const IDLE_MS = 3000;            // poll every 3 s when idle (also the "online" heartbeat)
+const IDLE_MS = 3000;            // poll every 3 s right after work...
+const IDLE_MAX_MS = 15000;       // ...slowing to every 15 s when idle (still well inside the CRM's 90 s "online" window)
 const LIMIT_PAUSE_MS = 10 * 60e3; // after a Claude usage limit, wait 10 minutes
 const RUN_TIMEOUT_MS = 4 * 60e3;
 const WORKDIR = mkdtempSync(join(tmpdir(), "nitaniya-claude-"));
@@ -447,6 +448,7 @@ async function studioJob() {
 }
 
 let pausedUntil = 0;
+let idleWait = IDLE_MS;           // grows 3 -> 6 -> 12 -> 15 s while nothing comes in; back to 3 s after any job
 log("Nitaniya Live Claude helper started. Claude:", CLAUDE);
 for (;;) {
   try {
@@ -454,10 +456,14 @@ for (;;) {
     // Claude messages first; photo jobs when there is no message (or while Claude's usage limit pauses messages)
     const r = Date.now() < pausedUntil ? null : await call({ action: "claim" });
     if (!r?.job) {
-      if (!(await studioJob())) { if (Date.now() < pausedUntil) await call({ action: "ping" }).catch(() => {}); await sleep(IDLE_MS); }
+      if (await studioJob()) { idleWait = IDLE_MS; continue; }
+      if (Date.now() < pausedUntil) await call({ action: "ping" }).catch(() => {});
+      await sleep(idleWait);
+      idleWait = Math.min(IDLE_MAX_MS, idleWait * 2);
       continue;
     }
     const job = r.job;
+    idleWait = IDLE_MS;
     log(`message ${job.id} (${job.kind})`);
     const hb = setInterval(() => { call({ action: "ping" }).catch(() => {}); }, 30000);   // stay "online" while thinking
     const res = await runClaude(r.prompt || prompt(job, r.context)).finally(() => clearInterval(hb));
