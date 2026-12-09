@@ -20,11 +20,15 @@ CREATE FUNCTION public.api_vault_overview() RETURNS jsonb LANGUAGE sql STABLE SE
 GRANT EXECUTE ON FUNCTION public.api_vault_overview() TO authenticated;
 GRANT SELECT ON public.task TO authenticated;   -- only so the test can read the reminder it checks
 SQL
-for f in $M/161_tenders.sql $M/161_tenders.sql; do   # twice: must be re-runnable
+for f in $M/161_tenders.sql $M/162_tenders_ux.sql $M/161_tenders.sql $M/162_tenders_ux.sql; do   # twice: must be re-runnable
   psql -q -X -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "FAILED applying $f"; psql -X -v ON_ERROR_STOP=1 -d $DB -f "$f" 2>&1 | grep -m3 ERROR; exit 1; }
 done
-psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 10_tenders_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL TENDERS" | sed 's/^.*NOTICE:  //'
-psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/161_tenders_down.sql >/dev/null 2>&1 || { echo "FAILED down migration"; exit 1; }
+for t in 10_tenders_tests.sql 20_tenders_ux_tests.sql; do
+  psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f $t 2>&1 | grep -E "PASS|FAIL|ERROR|ALL TENDERS" | sed 's/^.*NOTICE:  //'
+done
+for f in $M/162_tenders_ux_down.sql $M/161_tenders.sql $M/161_tenders_down.sql; do
+  psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $f >/dev/null 2>&1 || { echo "FAILED down step $f"; psql -X -v ON_ERROR_STOP=1 -d $DB -f $f 2>&1 | grep -m3 ERROR; exit 1; }
+done
 psql -X -q -t -d $DB -c "SELECT CASE WHEN to_regclass('public.td_tender') IS NULL AND to_regclass('public.task') IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname LIKE '%\_td\_%' OR proname LIKE 'td\_%') AND public.api_vault_overview() = '{\"old_entry\": true}'
   THEN 'PASS T99 down migration removes Tenders only and restores the Vault page' ELSE 'FAIL T99 down migration' END"

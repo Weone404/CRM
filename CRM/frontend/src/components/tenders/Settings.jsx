@@ -12,9 +12,12 @@ export default function TenderSettings({ access, onChanged }) {
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState('');
   const [people, setPeople] = useState(null);
+  const [words, setWords] = useState(null);
+  const manage = !!access?.can_manage;
   const admin = !!access?.is_admin;
 
   const load = () => rpc('api_td_overview').then((r) => { setO(r); setErr(''); setLogin(r?.credentials?.login_id?.value || ''); }).catch((e) => setErr(friendly(e)));
+  useEffect(() => { rpc('api_td_meta').then((m) => setWords((m.mute_words || []).join(', '))).catch(() => setWords('')); }, []);
   useEffect(() => { load(); if (admin) rpc('api_td_access_list').then(setPeople).catch(() => setPeople([])); }, [admin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveCreds = async () => {
@@ -27,6 +30,13 @@ export default function TenderSettings({ access, onChanged }) {
   const removeCreds = async () => {
     if (!(await confirmDialog('Remove the TenderDetail sign-in?', { message: 'The morning sync stops until it is saved again.', danger: true, confirmText: 'Remove' }))) return;
     try { await rpc('api_td_credentials_remove'); setLogin(''); showToast('Removed', 'success'); await load(); } catch (e) { showToast(friendly(e), 'error'); }
+  };
+  const saveWords = async () => {
+    setBusy('words');
+    try {
+      const r = await rpc('api_td_mute_save', { p_words: words.split(/[,\n]/).map((w) => w.trim()).filter(Boolean) });
+      setWords((r.mute_words || []).join(', ')); showToast('Hide words saved', 'success'); onChanged?.();
+    } catch (e) { showToast(friendly(e), 'error'); } finally { setBusy(''); }
   };
   const setAccess = async (p, has, manage) => {
     try {
@@ -59,6 +69,15 @@ export default function TenderSettings({ access, onChanged }) {
             TenderDetail subscription renews on <b>{dateLabel(o.renewal_date)}</b>{o.renewal_days <= 15 ? ` (in ${o.renewal_days} day${o.renewal_days === 1 ? '' : 's'}). Renew it, or the morning sync stops.` : ''}
           </div>
         )}
+      </div>
+
+      <div className="td-card td-card-pad flex flex-col gap-3">
+        <b className="text-[17px]">Hide words</b>
+        <div className="td-note">Tenders whose title contains one of these stay out of the list and the counts (for example: book, isbn, selfie point, trees). Search still finds them, and the list offers “show hidden”.</div>
+        <textarea className="td-textarea" style={{ minHeight: 70 }} value={words ?? ''} onChange={(e) => setWords(e.target.value)} disabled={!manage || words === null}
+          placeholder="Separate with commas" aria-label="Hide words" />
+        {manage ? <div><button type="button" className="td-btn td-btn-sm" onClick={saveWords} disabled={busy === 'words' || words === null}>{busy === 'words' ? 'Saving…' : 'Save hide words'}</button></div>
+          : <div className="td-note">Only Admin or a Tenders manager can change these.</div>}
       </div>
 
       <div className="td-card td-card-pad flex flex-col gap-3">

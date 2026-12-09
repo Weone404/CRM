@@ -82,3 +82,40 @@ export function download(name, text) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
+export const KIND_LABEL = { pdf: 'PDF', sheet: 'Excel', doc: 'Word', web: 'Web page', zip: 'ZIP', image: 'Image', other: 'File' };
+
+// Group for the list when sorted by closing date.
+export function closingGroup(t) {
+  if (t.days_left === null || t.days_left === undefined) return 'Closing date in documents';
+  const d = Number(t.days_left);
+  if (d < 0) return 'Closed';
+  if (d === 0) return 'Closing today';
+  if (d <= 7) return 'This week';
+  if (d <= 30) return 'This month';
+  return 'Later';
+}
+
+// Text for WhatsApp / messages.
+export function shareText(t) {
+  const d = daysLeft(t);
+  return [
+    `*${t.title}*`,
+    [t.authority, [t.city, t.state].filter(Boolean).join(', ')].filter(Boolean).join(' · '),
+    `Value: ${valueLabel(t)}${t.emd ? ` · EMD: ${t.emd}` : ''}`,
+    t.closing_date ? `Closes: ${dateLabel(t.closing_date)} (${d.text})` : 'Closing date: in documents',
+    `TDR ${t.tdr}${t.tender_no ? ` · ${t.tender_no}` : ''}`,
+    `${window.location.origin}/#/tenders?tdr=${t.tdr}`,
+  ].filter(Boolean).join('\n');
+}
+
+// Files from tenderfiles.com come as downloads (application/octet-stream), so each link saves a file without leaving the CRM.
+// The browser may ask once to allow several downloads.
+export async function downloadAll(docs) {
+  for (const doc of docs) {
+    if (!doc.url) continue;
+    const a = Object.assign(document.createElement('a'), { href: doc.url, rel: 'noopener noreferrer', download: doc.name || '' });
+    document.body.appendChild(a); a.click(); a.remove();
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}

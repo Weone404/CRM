@@ -13,8 +13,9 @@ import { Segmented } from './ui/AppleControls';
 import Icon from './icons';
 import { Pill, Empty } from './tenders/ui';
 import TenderSheet from './tenders/TenderSheet';
+import Card from './tenders/Card';
 import TenderSettings from './tenders/Settings';
-import { rpc, friendly, tdFn, STAGES, STAGE, SORTS, WITHIN, RUN_STATUS, valueLabel, dateLabel, daysLeft, when, toCsv, download } from './tenders/kit';
+import { rpc, friendly, tdFn, STAGES, SORTS, WITHIN, RUN_STATUS, when, toCsv, download, closingGroup } from './tenders/kit';
 import './tenders/tenders.css';
 
 const PAGE = 50;
@@ -22,19 +23,13 @@ const CACHE = 'td:meta';
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private mode */ } };
 
-function useWide(px = 900) {
-  const q = `(min-width: ${px}px)`;
-  const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
-  useEffect(() => { const m = window.matchMedia(q); const on = () => setWide(m.matches); m.addEventListener('change', on); return () => m.removeEventListener('change', on); }, [q]);
-  return wide;
-}
-
 // Address params -> api_td_list filters
 function filtersFrom(p) {
   return {
     q: p.q || '', query_id: p.query || '', states: p.state ? p.state.split('|') : [], within: p.within || '',
     stages: p.stage ? p.stage.split('|') : [], assignee: p.assignee || '', status: p.status || 'live', sort: p.sort || 'closing',
     value_min: p.vmin || '', value_max: p.vmax || '', new_only: p.new === '1', authority: p.auth || '',
+    auction: p.auc === '1', show_hidden: p.hidden === '1',
   };
 }
 function paramsFrom(f) {
@@ -43,12 +38,12 @@ function paramsFrom(f) {
     stage: f.stages?.length ? f.stages.join('|') : undefined, assignee: f.assignee || undefined, status: f.status && f.status !== 'live' ? f.status : undefined,
     sort: f.sort && f.sort !== 'closing' ? f.sort : undefined, vmin: f.value_min || undefined, vmax: f.value_max || undefined,
     new: f.new_only ? '1' : undefined, auth: f.authority || undefined,
+    auc: f.auction ? '1' : undefined, hidden: f.show_hidden ? '1' : undefined,
   };
 }
 
 export default function Tenders({ access: shellAccess }) {
   const route = useRoute();
-  const wide = useWide();
   const view = route.section === 'settings' ? 'settings' : 'list';
   const [meta, setMeta] = useState(() => read(CACHE));
   const [list, setList] = useState({ rows: [], total: 0 });
@@ -62,6 +57,8 @@ export default function Tenders({ access: shellAccess }) {
   const key = JSON.stringify(f);
   const openTdr = route.params.tdr ? Number(route.params.tdr) : null;
   const seq = useRef(0);
+  const [cursor, setCursor] = useState(-1);
+  const [quickBusy, setQuickBusy] = useState(null);
 
   const loadMeta = useCallback(() => rpc('api_td_meta').then((m) => { setMeta(m); write(CACHE, m); }).catch((e) => setErr(friendly(e))), []);
   const load = useCallback(async () => {
@@ -93,6 +90,43 @@ export default function Tenders({ access: shellAccess }) {
   const open = (tdr) => setParams({ tdr });
   const close = () => setParams({ tdr: undefined });
   const patchRow = (row) => setList((l) => ({ ...l, rows: l.rows.map((r) => (r.tdr === row.tdr ? { ...r, ...row } : r)) }));
+  const me = meta?.access?.employee_id || null;
+  const quick = async (t, what) => {
+    let patch;
+    if (what === 'interested') patch = { stage: 'interested' };
+    else if (what === 'me') patch = { assignee_id: me };
+    else {
+      const reason = await promptDialog('Why skip this tender?', { placeholder: 'e.g. Not our product, too far, value too low', required: true, confirmText: 'Skip' });
+      if (!reason) return;
+      patch = { stage: 'skipped', skip_reason: reason };
+    }
+    setQuickBusy(t.tdr);
+    try {
+      const r = await rpc('api_td_save', { p_tdr: t.tdr, p_patch: patch });
+      patchRow(r);
+      showToast(r.task_created ? 'Interested. Reminder added to Tasks 3 days before closing.' : what === 'me' ? 'Assigned to you' : what === 'skip' ? 'Skipped' : 'Marked interested', 'success');
+      loadMeta();
+    } catch (e) { showToast(friendly(e), 'error'); } finally { setQuickBusy(null); }
+  };
+  // Laptop keys: up/down (or j/k) move, Enter opens, Esc closes (the panel handles Esc itself).
+  useEffect(() => {
+    if (view !== 'list' || openTdr) return undefined;
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+      const n = list.rows.length;
+      if (!n) return;
+      if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); setCursor((c) => Math.min(n - 1, c + 1)); }
+      else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); }
+      else if (e.key === 'Enter' && cursor >= 0 && list.rows[cursor]) { e.preventDefault(); open(list.rows[cursor].tdr); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [view, openTdr, list.rows, cursor]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const t = list.rows[cursor];
+    if (t) document.querySelector(`[data-tdr="${t.tdr}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [cursor]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setCursor(-1); }, [key]);
 
   const refreshNow = async () => {
     if (!(await confirmDialog('Refresh from TenderDetail now?', { message: 'Signs in once and reads your saved queries. Allowed once an hour; takes about a minute.', confirmText: 'Refresh' }))) return;
@@ -121,7 +155,7 @@ export default function Tenders({ access: shellAccess }) {
   const counts = meta?.counts || {};
   const lastRun = meta?.last_run;
   const runBad = lastRun && ['login_failed', 'parser_error', 'blocked', 'error'].includes(lastRun.status);
-  const activeFilters = [f.states.length, f.within, f.stages.length, f.assignee, f.value_min, f.value_max, f.authority, f.new_only, f.status !== 'live'].filter(Boolean).length;
+  const activeFilters = [f.states.length, f.within, f.stages.length, f.assignee, f.value_min, f.value_max, f.authority, f.new_only, f.status !== 'live', f.show_hidden].filter(Boolean).length;
 
   return (
     <div className="td pb-10">
@@ -157,10 +191,12 @@ export default function Tenders({ access: shellAccess }) {
             <Tile n={counts.unseen} l="Not opened yet" on={() => setF({ new_only: true, status: 'live' })} />
             <Tile n={counts.closing_48h} l="Closing in 48h" tone="#C62828" on={() => setF({ within: '2', status: 'live' })} />
             <Tile n={counts.in_progress} l="In progress" on={() => setF({ stages: ['reviewing', 'interested', 'preparing_bid'], status: 'live' })} />
+            <Tile n={counts.auctions} l="Auctions" on={() => setF({ auction: true, status: 'live' })} />
           </div>
 
           <div className="td-chips mb-2" role="toolbar" aria-label="Saved queries">
-            <button type="button" className="td-chip" aria-pressed={!f.query_id} onClick={() => setF({ query_id: '' })}>All queries</button>
+            <button type="button" className="td-chip" aria-pressed={!f.query_id && !f.auction} onClick={() => setF({ query_id: '', auction: false })}>All</button>
+            <button type="button" className="td-chip" aria-pressed={f.auction} onClick={() => setF({ auction: !f.auction })}>Auctions only</button>
             {(meta?.queries || []).map((q) => (
               <button key={q.id} type="button" className="td-chip" aria-pressed={String(f.query_id) === String(q.id)} onClick={() => setF({ query_id: String(q.id) })}>
                 {q.name}<span className="td-count">{q.live_count ?? ''}</span>
@@ -228,7 +264,11 @@ export default function Tenders({ access: shellAccess }) {
 
           <div className="flex items-center justify-between mb-2 px-1">
             <span className="td-note">{loading && !list.rows.length ? 'Loading…' : `${list.total} tender${list.total === 1 ? '' : 's'}${loading ? ' · updating…' : ''}`}</span>
-            <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={exportCsv} disabled={!list.total}><Icon name="outbox" size={16} />Export to Excel</button>
+            <span className="flex items-center gap-2">
+              {list.hidden > 0 && <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => setF({ show_hidden: true })}>{list.hidden} hidden by hide words · show</button>}
+              {f.show_hidden && <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => setF({ show_hidden: false })}>Hide them again</button>}
+              <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={exportCsv} disabled={!list.total}><Icon name="outbox" size={16} />Export to Excel</button>
+            </span>
           </div>
           {err && <div className="td-banner mb-3"><span className="flex-1">{err}</span><button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={load}>Try again</button></div>}
 
@@ -236,51 +276,16 @@ export default function Tenders({ access: shellAccess }) {
             <Empty title={lastRun ? 'No tenders match' : 'No tenders yet'} icon="search">
               {lastRun ? 'Try fewer filters.' : 'The first sync fills this list. Admin: save the TenderDetail sign-in in Settings, then press Refresh now.'}
             </Empty>
-          ) : wide ? (
-            <div className="td-card overflow-hidden">
-              <table className="td-table">
-                <thead><tr><th>Tender</th><th>Location</th><th>Value</th><th>Closing</th><th>Stage</th></tr></thead>
-                <tbody>
-                  {list.rows.map((t) => {
-                    const d = daysLeft(t);
-                    return (
-                      <tr key={t.tdr} onClick={() => open(t.tdr)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') open(t.tdr); }}>
-                        <td style={{ maxWidth: 520 }}>
-                          <div className="flex gap-2">
-                            {t.is_new ? <span className="td-new" title="Not opened yet" /> : <span style={{ width: 8 }} />}
-                            <div className="min-w-0">
-                              <div className="font-semibold td-clamp">{t.title}</div>
-                              <div className="td-note mt-0.5">{t.authority || '—'} · TDR {t.tdr}{t.corrigendum ? ' · Corrigendum' : ''}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap">{[t.city, t.state].filter(Boolean).join(', ') || '—'}</td>
-                        <td className="whitespace-nowrap">{valueLabel(t)}</td>
-                        <td><div className="whitespace-nowrap">{dateLabel(t.closing_date) || '—'}</div><div className={`td-days text-[13px] ${d.cls}`}>{d.text}</div></td>
-                        <td><Pill tone={STAGE[t.stage]?.tone}>{STAGE[t.stage]?.label}</Pill>{t.assignee ? <div className="td-note mt-1">{t.assignee}</div> : null}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
           ) : (
-            <div className="td-list">
-              {list.rows.map((t) => {
-                const d = daysLeft(t);
+            <div className="td-cards">
+              {list.rows.map((t, i) => {
+                const g = f.sort === 'closing' ? closingGroup(t) : null;
+                const head = g && (i === 0 || closingGroup(list.rows[i - 1]) !== g);
                 return (
-                  <button key={t.tdr} type="button" className="td-row items-start" onClick={() => open(t.tdr)}>
-                    {t.is_new ? <span className="td-new" title="Not opened yet" /> : <span style={{ width: 8 }} />}
-                    <div className="td-row-main">
-                      <div className="font-semibold td-clamp text-[15px]">{t.title}</div>
-                      <div className="td-row-sub">{t.authority || '—'}{t.state ? ` · ${t.state}` : ''}</div>
-                      <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                        <span className={`td-days text-[13px] ${d.cls}`}>{d.text}</span>
-                        <span className="td-note">{valueLabel(t)}</span>
-                        <Pill tone={STAGE[t.stage]?.tone}>{STAGE[t.stage]?.label}</Pill>
-                      </div>
-                    </div>
-                  </button>
+                  <div key={t.tdr}>
+                    {head && <div className="td-group">{g}</div>}
+                    <Card t={t} active={i === cursor} onOpen={open} onQuick={quick} busy={quickBusy === t.tdr} />
+                  </div>
                 );
               })}
             </div>
@@ -293,7 +298,7 @@ export default function Tenders({ access: shellAccess }) {
         </>
       )}
 
-      {openTdr && <TenderSheet tdr={openTdr} staff={meta?.staff || []} onClose={close} onChanged={(row) => { patchRow(row); loadMeta(); }} />}
+      {openTdr && <TenderSheet tdr={openTdr} staff={meta?.staff || []} me={me} onClose={close} onChanged={(row) => { patchRow(row); loadMeta(); }} />}
     </div>
   );
 }
