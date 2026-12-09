@@ -82,8 +82,10 @@ LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
 $$;
 CREATE OR REPLACE FUNCTION crm_private.td_is_auction(t public.td_tender) RETURNS boolean
 LANGUAGE sql STABLE SET search_path = '' AS $$
-  SELECT coalesce(t.bidding_type, '') ILIKE '%auction%' OR coalesce(t.tender_type, '') ILIKE '%auction%'
-      OR coalesce(t.category, '') ILIKE '%sale%' OR t.title ~* '\m(e-?auction|auction|disposal|scrap)\M'
+  -- sale auctions only: a "Reverse Auction" is a purchase where sellers bid the price down
+  SELECT (coalesce(t.bidding_type, '') ILIKE '%auction%' OR coalesce(t.tender_type, '') ILIKE '%auction%'
+          OR coalesce(t.category, '') ILIKE '%sale%' OR t.title ~* '\m(e-?auction|auction|disposal)\M')
+     AND coalesce(t.bidding_type, '') || ' ' || coalesce(t.tender_type, '') NOT ILIKE '%reverse%'
 $$;
 
 -- One tender for the list and cards.
