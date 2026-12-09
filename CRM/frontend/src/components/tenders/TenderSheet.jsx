@@ -79,7 +79,7 @@ export default function TenderSheet({ tdr, staff, me, onClose, onChanged }) {
         {t.auction && <Pill tone="teal">Auction</Pill>}
         {t.corrigendum && <Pill tone="purple">Corrigendum</Pill>}
         {t.changed_since && <Pill tone="orange">Changed since you last looked</Pill>}
-        <Pill tone={STAGE[t.stage]?.tone}>{STAGE[t.stage]?.label}</Pill>
+        {t.stage !== 'new' && <Pill tone={STAGE[t.stage]?.tone}>{STAGE[t.stage]?.label}</Pill>}
       </span>}>
 
       <div className="td-facts-grid">

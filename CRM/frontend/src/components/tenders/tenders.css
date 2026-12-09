@@ -170,3 +170,14 @@
 
 /* 162: six tiles in one row on wide screens */
 @media (min-width: 900px) { .td .td-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); } .td .td-tiles > .td-tile:last-child:nth-child(odd) { grid-column: auto; } }
+/* 162: phones: compact tiles (3 per row) so tenders show on the first screen */
+@media (max-width: 639px) {
+  .td .td-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .td .td-tiles > .td-tile:last-child:nth-child(odd) { grid-column: auto; }
+  .td .td-tile { min-height: 62px; padding: 9px 10px; border-radius: 14px; }
+  .td .td-tile-n { font-size: 22px; }
+  .td .td-tile-l { font-size: 11.5px; line-height: 1.2; }
+  .td .td-tcard-main { padding: 12px 14px 8px; gap: 10px; }
+  .td .td-thumb { width: 64px; height: 64px; }
+  .td .td-quick { padding: 0 14px 10px; }
+}
