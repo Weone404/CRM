@@ -181,3 +181,11 @@
   .td .td-thumb { width: 64px; height: 64px; }
   .td .td-quick { padding: 0 14px 10px; }
 }
+
+/* 163: filters that are on, always visible and removable */
+.td-filter-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border-radius: 999px; font-size: 13px; font-weight: 500;
+  background: rgba(10, 99, 206, 0.10); color: #0A63CE; }
+.td-filter-pill:hover { background: rgba(10, 99, 206, 0.16); }
+@media (pointer: coarse) { .td-filter-pill { min-height: 40px; } }
+.td-spin { animation: td-spin 0.9s linear infinite; }
+@keyframes td-spin { to { transform: rotate(360deg); } }

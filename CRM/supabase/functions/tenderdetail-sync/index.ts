@@ -14,7 +14,7 @@ import * as webpush from "jsr:@negrel/webpush@0.5.0";
 import { asUser, cors, cronOk, HttpError, json, rpc } from "../_shared/ads_deno.ts";
 import { antiForgery, isLoginPage, isSignedIn, parseDashboard, parseList, parseNotice, type TdRow } from "../_shared/td_parse.ts";
 
-const BUILD = "tenders-1";
+const BUILD = "tenders-2";
 const BASE = "https://www.tenderdetail.com";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const MAX_NOTICES = 25;
@@ -152,7 +152,7 @@ async function run(kind: "auto" | "manual", by: string | null) {
       if (isLoginPage(lp.html)) throw new StopRun("partial", "TenderDetail signed the session out; the rest continues in the next run");
       const total = parseList(lp.html).total || totals[String(query)] || 0;
       for (const r of list) {
-        if (notices >= MAX_NOTICES) { status = "partial"; break outer; }
+        if (notices >= MAX_NOTICES) break outer;            // the rest come in the next run; the lists are complete, so this is "ok"
         await pause();
         try {
           const n = await s.req("/RegisterUser/IndianTenderNotice", { method: "POST", ajax: true,

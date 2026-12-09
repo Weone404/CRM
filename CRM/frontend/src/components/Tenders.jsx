@@ -29,7 +29,7 @@ function filtersFrom(p) {
     q: p.q || '', query_id: p.query || '', states: p.state ? p.state.split('|') : [], within: p.within || '',
     stages: p.stage ? p.stage.split('|') : [], assignee: p.assignee || '', status: p.status || 'live', sort: p.sort || 'closing',
     value_min: p.vmin || '', value_max: p.vmax || '', new_only: p.new === '1', authority: p.auth || '',
-    auction: p.auc === '1', show_hidden: p.hidden === '1',
+    auction: p.auc === '1', show_hidden: p.hidden === '1', new_today: p.nt === '1', open_only: p.open === '1',
   };
 }
 function paramsFrom(f) {
@@ -38,7 +38,7 @@ function paramsFrom(f) {
     stage: f.stages?.length ? f.stages.join('|') : undefined, assignee: f.assignee || undefined, status: f.status && f.status !== 'live' ? f.status : undefined,
     sort: f.sort && f.sort !== 'closing' ? f.sort : undefined, vmin: f.value_min || undefined, vmax: f.value_max || undefined,
     new: f.new_only ? '1' : undefined, auth: f.authority || undefined,
-    auc: f.auction ? '1' : undefined, hidden: f.show_hidden ? '1' : undefined,
+    auc: f.auction ? '1' : undefined, hidden: f.show_hidden ? '1' : undefined, nt: f.new_today ? '1' : undefined, open: f.open_only ? '1' : undefined,
   };
 }
 
@@ -115,6 +115,7 @@ export default function Tenders({ access: shellAccess }) {
     if (view !== 'list' || openTdr) return undefined;
     const onKey = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
+      if (e.key === 'Enter' && e.target && e.target !== document.body && !e.target.closest?.('.td-tcard')) return;   // Enter on a button keeps working
       const n = list.rows.length;
       if (!n) return;
       if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); setCursor((c) => Math.min(n - 1, c + 1)); }
@@ -157,7 +158,26 @@ export default function Tenders({ access: shellAccess }) {
   const counts = meta?.counts || {};
   const lastRun = meta?.last_run;
   const runBad = lastRun && ['login_failed', 'parser_error', 'blocked', 'error'].includes(lastRun.status);
-  const activeFilters = [f.states.length, f.within, f.stages.length, f.assignee, f.value_min, f.value_max, f.authority, f.new_only, f.status !== 'live', f.show_hidden].filter(Boolean).length;
+  const STAGE_NAMES = Object.fromEntries(STAGES.map((x) => [x.id, x.label]));
+  const queryName = (meta?.queries || []).find((q) => String(q.id) === String(f.query_id))?.name;
+  const staffName = (id) => (id === 'me' ? 'Me' : id === 'none' ? 'Nobody' : (meta?.staff || []).find((x) => x.id === id)?.name || 'Someone');
+  const pills = [
+    f.query_id && { k: 'query', label: queryName || 'Saved query', clear: { query_id: '' } },
+    f.auction && { k: 'auc', label: 'Auctions only', clear: { auction: false } },
+    f.new_today && { k: 'nt', label: 'New today', clear: { new_today: false } },
+    f.new_only && { k: 'new', label: 'Not opened yet', clear: { new_only: false } },
+    f.within !== '' && { k: 'within', label: WITHIN.find((w) => w.value === String(f.within))?.label || `Within ${f.within} days`, clear: { within: '' } },
+    f.open_only && { k: 'open', label: 'Still open (not skipped / lost / won / submitted)', clear: { open_only: false } },
+    f.states.length && { k: 'state', label: f.states.join(', '), clear: { states: [] } },
+    f.stages.length && { k: 'stage', label: f.stages.map((x) => STAGE_NAMES[x] || x).join(', '), clear: { stages: [] } },
+    f.assignee && { k: 'asg', label: `Assigned: ${staffName(f.assignee)}`, clear: { assignee: '' } },
+    f.authority && { k: 'auth', label: `Authority: ${f.authority}`, clear: { authority: '' } },
+    (f.value_min || f.value_max) && { k: 'val', label: `Value ${f.value_min || 0}–${f.value_max || 'any'}`, clear: { value_min: '', value_max: '' } },
+    f.status !== 'live' && { k: 'status', label: f.status === 'closed' ? 'Closed' : 'Live + closed', clear: { status: 'live' } },
+    f.show_hidden && { k: 'hidden', label: 'Showing hidden', clear: { show_hidden: false } },
+    f.q && { k: 'q', label: `“${f.q}”`, clear: { q: '' } },
+  ].filter(Boolean);
+  const activeFilters = [f.states.length, f.within, f.stages.length, f.assignee, f.value_min, f.value_max, f.authority, f.new_only, f.status !== 'live', f.show_hidden, f.new_today, f.open_only].filter(Boolean).length;
 
   return (
     <div className="td pb-10">
@@ -189,9 +209,9 @@ export default function Tenders({ access: shellAccess }) {
         <>
           <div className="td-tiles mb-4">
             <Tile n={counts.live} l="Live tenders" on={() => only({})} />
-            <Tile n={counts.new_today} l="New today" on={() => only({ sort: 'newest' })} />
+            <Tile n={counts.new_today} l="New today" on={() => only({ new_today: true, status: 'all', sort: 'newest' })} />
             <Tile n={counts.unseen} l="Not opened yet" on={() => only({ new_only: true })} />
-            <Tile n={counts.closing_48h} l="Closing in 48h" tone="#C62828" on={() => only({ within: '2' })} />
+            <Tile n={counts.closing_48h} l="Closing in 48h" tone="#C62828" on={() => only({ within: '2', open_only: true })} />
             <Tile n={counts.in_progress} l="In progress" on={() => only({ stages: ['reviewing', 'interested', 'preparing_bid'] })} />
             <Tile n={counts.auctions} l="Auctions" on={() => only({ auction: true })} />
           </div>
@@ -264,11 +284,21 @@ export default function Tenders({ access: shellAccess }) {
             </div>
           )}
 
+          {pills.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2" aria-label="Filters on">
+              {pills.map((x) => (
+                <button key={x.k} type="button" className="td-filter-pill" onClick={() => { if (x.k === 'q') setSearch(''); setF(x.clear); }} aria-label={`Remove filter ${x.label}`}>
+                  {x.label}<Icon name="close" size={12} />
+                </button>
+              ))}
+              {pills.length > 1 && <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => { setSearch(''); navigate('tenders', null, {}, { replace: true, scroll: false }); }}>Clear all</button>}
+            </div>
+          )}
           <div className="flex items-center justify-between mb-2 px-1">
             <span className="flex items-center gap-2">
-              <span className="td-note">{loading && !list.rows.length ? 'Loading…' : `${list.total} tender${list.total === 1 ? '' : 's'}${loading ? ' · updating…' : ''}`}</span>
-              <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => { loadMeta(); load(); }} disabled={loading} title="Reload the list from the CRM (does not contact TenderDetail)">
-                <Icon name="refresh" size={15} />{loading ? 'Reloading…' : 'Reload'}
+              <span className="td-note whitespace-nowrap">{loading && !list.rows.length ? 'Loading…' : `${list.total} tender${list.total === 1 ? '' : 's'}`}</span>
+              <button type="button" className="td-btn td-btn-sm td-btn-plain shrink-0" onClick={() => { loadMeta(); load(); }} disabled={loading} title="Reload the list from the CRM (does not contact TenderDetail)">
+                <span className={loading ? 'td-spin' : ''} style={{ display: 'inline-flex' }}><Icon name="refresh" size={15} /></span>Reload
               </button>
             </span>
             <span className="flex items-center gap-2">
@@ -289,14 +319,14 @@ export default function Tenders({ access: shellAccess }) {
               ) : 'The first sync fills this list. Admin: save the TenderDetail sign-in in Settings, then press Fetch from TenderDetail.'}
             </Empty>
           ) : (
-            <div className="td-cards">
+            <div className="td-cards" style={{ opacity: loading ? 0.45 : 1, transition: 'opacity .15s ease' }} aria-busy={loading}>
               {list.rows.map((t, i) => {
                 const g = f.sort === 'closing' ? closingGroup(t) : null;
                 const head = g && (i === 0 || closingGroup(list.rows[i - 1]) !== g);
                 return (
                   <div key={t.tdr}>
                     {head && <div className="td-group">{g}</div>}
-                    <Card t={t} active={i === cursor} onOpen={open} onQuick={quick} busy={quickBusy === t.tdr} />
+                    <Card t={t} active={i === cursor} onOpen={open} onQuick={quick} busy={quickBusy === t.tdr} canAssignMe={!!me} />
                   </div>
                 );
               })}

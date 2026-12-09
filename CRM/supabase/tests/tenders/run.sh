@@ -20,10 +20,10 @@ CREATE FUNCTION public.api_vault_overview() RETURNS jsonb LANGUAGE sql STABLE SE
 GRANT EXECUTE ON FUNCTION public.api_vault_overview() TO authenticated;
 GRANT SELECT ON public.task TO authenticated;   -- only so the test can read the reminder it checks
 SQL
-for f in $M/161_tenders.sql $M/162_tenders_ux.sql $M/161_tenders.sql $M/162_tenders_ux.sql; do   # twice: must be re-runnable
+for f in $M/161_tenders.sql $M/162_tenders_ux.sql $M/163_tenders_list.sql $M/161_tenders.sql $M/162_tenders_ux.sql $M/163_tenders_list.sql; do   # twice: must be re-runnable
   psql -q -X -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "FAILED applying $f"; psql -X -v ON_ERROR_STOP=1 -d $DB -f "$f" 2>&1 | grep -m3 ERROR; exit 1; }
 done
-for t in 10_tenders_tests.sql 20_tenders_ux_tests.sql; do
+for t in 10_tenders_tests.sql 20_tenders_ux_tests.sql 30_tenders_list_tests.sql; do
   psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f $t 2>&1 | grep -E "PASS|FAIL|ERROR|ALL TENDERS" | sed 's/^.*NOTICE:  //'
 done
 for f in $M/162_tenders_ux_down.sql $M/161_tenders.sql $M/161_tenders_down.sql; do

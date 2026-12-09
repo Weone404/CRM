@@ -2,7 +2,7 @@
 import { Pill } from './ui';
 import { STAGE, valueLabel, dateLabel, daysLeft, KIND_LABEL } from './kit';
 
-export default function Card({ t, active, onOpen, onQuick, busy }) {
+export default function Card({ t, active, onOpen, onQuick, busy, canAssignMe }) {
   const d = daysLeft(t);
   const kinds = Object.entries(t.doc_kinds || {}).filter(([k]) => k !== 'image');
   const place = [t.city, t.state].filter(Boolean).join(', ');
@@ -41,7 +41,7 @@ export default function Card({ t, active, onOpen, onQuick, busy }) {
         {t.stage === 'new' || t.stage === 'reviewing'
           ? <button type="button" className="td-btn td-btn-sm td-btn-soft" disabled={busy} onClick={() => onQuick(t, 'interested')}>Interested</button>
           : null}
-        {!t.assignee_id && <button type="button" className="td-btn td-btn-sm td-btn-plain" disabled={busy} onClick={() => onQuick(t, 'me')}>Assign to me</button>}
+        {!t.assignee_id && canAssignMe && <button type="button" className="td-btn td-btn-sm td-btn-plain" disabled={busy} onClick={() => onQuick(t, 'me')}>Assign to me</button>}
         {t.stage !== 'skipped' && <button type="button" className="td-btn td-btn-sm td-btn-plain" disabled={busy} onClick={() => onQuick(t, 'skip')}>Skip</button>}
       </div>
     </div>
