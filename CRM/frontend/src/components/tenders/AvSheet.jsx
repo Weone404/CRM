@@ -8,7 +8,7 @@ import AppleSelect from '../ui/AppleSelect';
 import Icon from '../icons';
 import { Sheet, Pill, Fold } from './ui';
 import { rpc, friendly, STAGES, STAGE, dateLabel, when } from './kit';
-import { ASSET, SOURCES, SELLER_TYPES, flag, priceLabel, avDays, draftFor, gmailLink } from './av';
+import { ASSET, SOURCES, SELLER_TYPES, flag, priceLabel, avDays, draftFor, gmailLink, isLead, loadSignature, saveSignature } from './av';
 
 export default function AvSheet({ id, staff, me, onClose, onChanged }) {
   const [a, setA] = useState(null);
@@ -44,6 +44,7 @@ export default function AvSheet({ id, staff, me, onClose, onChanged }) {
     return save({ stage }, 'stage', `Stage: ${STAGE[stage].label}`);
   };
   const myName = staff.find((s) => s.id === me)?.name;
+  const [sig, setSig] = useState(() => loadSignature(myName));
   const saveDraft = async () => {
     setBusy('draft');
     try {
@@ -77,7 +78,7 @@ export default function AvSheet({ id, staff, me, onClose, onChanged }) {
     <Sheet onClose={onClose} wide label="Aviation auction" title={a.title.split('\n')[0]}
       sub={<span className="flex flex-wrap items-center gap-1.5 mt-1">
         <span className={`td-count-chip ${d.cls}`}>{a.live ? d.text : 'Closed'}</span>
-        {a.verified ? <Pill tone="green">Verified</Pill> : <Pill tone="orange">Needs check</Pill>}
+        {a.verified ? <Pill tone="green">Verified</Pill> : isLead(a) ? <Pill tone="red">Unverified lead</Pill> : <Pill tone="orange">Needs check</Pill>}
         <span className="td-note">{a.verify_note}</span>
         {a.stage !== 'new' && <Pill tone={STAGE[a.stage]?.tone}>{STAGE[a.stage]?.label}</Pill>}
       </span>}>
@@ -119,6 +120,12 @@ export default function AvSheet({ id, staff, me, onClose, onChanged }) {
           <input className="td-input" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} placeholder="To (seller's email)" aria-label="To" />
           <input className="td-input" value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} aria-label="Subject" />
           <textarea className="td-textarea" style={{ minHeight: 260 }} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} aria-label="Message" />
+          <details className="td-note">
+            <summary>Your signature (remembered on this device)</summary>
+            <textarea className="td-textarea mt-1" style={{ minHeight: 72 }} value={sig} placeholder="Name, company, phone, email" aria-label="Signature"
+              onChange={(e) => setSig(e.target.value)} onBlur={() => saveSignature(sig)} />
+            <button type="button" className="td-btn td-btn-sm td-btn-plain mt-1" onClick={() => { saveSignature(sig); setDraft(draftFor(a, sig)); }}>Use this signature</button>
+          </details>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="td-btn td-btn-sm" onClick={saveDraft} disabled={busy === 'draft'}>{busy === 'draft' ? 'Saving…' : 'Save draft'}</button>
             <button type="button" className="td-btn td-btn-sm td-btn-plain" onClick={() => copy(`Subject: ${draft.subject}\n\n${draft.body}`, 'Draft')}><Icon name="copy" size={14} />Copy</button>
@@ -128,7 +135,7 @@ export default function AvSheet({ id, staff, me, onClose, onChanged }) {
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="td-btn td-btn-sm td-btn-soft" onClick={() => setDraft(draftFor(a, myName))}><Icon name="mail" size={15} />Draft inquiry</button>
+          <button type="button" className="td-btn td-btn-sm td-btn-soft" onClick={() => setDraft(draftFor(a, sig || myName))}><Icon name="mail" size={15} />Draft inquiry</button>
           <button type="button" className="td-btn td-btn-plain td-btn-sm" onClick={() => copy(`${window.location.origin}/#/tenders?src=av&id=${a.id}`, 'Link')}><Icon name="copy" size={15} />Copy link</button>
         </div>
       )}

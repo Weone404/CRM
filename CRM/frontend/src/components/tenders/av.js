@@ -32,29 +32,34 @@ export function avDays(a) {
   return { text: d === 0 ? 'Closes today' : d === 1 ? '1 day left' : `${d} days left`, cls: d < 3 ? 'is-red' : d < 10 ? 'is-amber' : '' };
 }
 
-// A polite first inquiry. The person reviews and edits it; nothing is sent from the CRM.
-export function draftFor(a, me) {
+export const isLead = (a) => !a.verified && /^Unverified lead/.test(a.verify_note || '');
+
+// The sender's signature, remembered in this browser only (no company is assumed).
+const SIG_KEY = 'av_signature';
+export const loadSignature = (fallback) => { try { return localStorage.getItem(SIG_KEY) || fallback || ''; } catch { return fallback || ''; } };
+export const saveSignature = (v) => { try { localStorage.setItem(SIG_KEY, v); } catch { /* private mode */ } };
+
+// A polite first inquiry in the person's own name. They review and edit it; nothing is sent from the CRM.
+export function draftFor(a, signature) {
   const ref = [a.platform, a.extra?.sale_no && `Sale ${a.extra.sale_no}${a.extra.lot_no ? ` / Lot ${a.extra.lot_no}` : ''}`].filter(Boolean).join(', ');
-  const subject = `Inquiry: ${a.title.split('\n')[0].slice(0, 90)}`;
+  const title = a.title.split('\n')[0];
   const body = [
     `Dear ${a.contact_name ? a.contact_name.replace(/\s*\(.*\)$/, '') : 'Sir / Madam'},`,
     '',
-    `We are We One Aviation, an aviation company based in New Delhi, India. We saw your notice for the sale of "${a.title.split('\n')[0].slice(0, 160)}"${ref ? ` (${ref})` : ''}${a.closes_on ? `, closing on ${dateLabel(a.closes_on)}` : ''}.`,
+    `I am writing about your notice for the sale of "${title.slice(0, 160)}"${ref ? ` (${ref})` : ''}${a.closes_on ? `, closing on ${dateLabel(a.closes_on)}` : ''}.`,
     '',
-    'We are interested in participating and would be grateful for:',
+    'I am interested in participating and would be grateful for:',
     '1. The complete auction / sale notice with terms and conditions, and the registration process for bidders (including foreign bidders, if applicable).',
     '2. The asset details: serial numbers, technical records / logbooks, maintenance status and current condition.',
     '3. Inspection arrangements: available dates, location and the contact person.',
     '4. The earnest money / bid deposit amount, payment method and deadlines.',
     '',
-    'Thank you. We look forward to your reply.',
+    'Thank you. I look forward to your reply.',
     '',
     'Kind regards,',
-    me || 'We One Aviation',
-    'We One Aviation, New Delhi, India',
-    'info@weoneaviation.in · weoneaviation.in',
+    signature || '[Your name, company, phone]',
   ].join('\n');
-  return { subject, body, to: a.contact_email || '' };
+  return { subject: `Inquiry: ${title.slice(0, 90)}`, body, to: a.contact_email || '' };
 }
 
 export const gmailLink = ({ to, subject, body }) =>

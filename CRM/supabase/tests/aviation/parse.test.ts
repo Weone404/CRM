@@ -87,3 +87,10 @@ Deno.test("no false matches from medical devices or serial-number wording", () =
   assert(isAviation("2015 Cirrus SR22 aircraft"));
   assertEquals(serialOf("Aircraft jacks. Serial Numbers listed below"), null);
 });
+
+Deno.test("aggregator listings become unverified leads", () => {
+  assertEquals(siteTrust("https://www.controller.com/listing/1").kind, "aggregator");
+  assert(!siteTrust("https://www.tenderdetail.com/x").trusted);
+  const it = cleanSweepItem({ title: "Cessna 172 aircraft auction", official_url: "https://www.controller.com/listings/1", closes_on: "2027-01-10" })!;
+  assertEquals(it.extra, { lead: true });
+});

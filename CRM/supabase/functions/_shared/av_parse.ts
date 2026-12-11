@@ -87,9 +87,21 @@ const TRUSTED = [
   "hdfcbank.com", "icicibank.com", "pawanhans.co.in", "aai.aero", "hal-india.co.in", "airindia.com", "sarfaesi.com",
   "aero-auction.com", "aeroauction.com", "avbid.com", "jetstreamauction.com", "aircraftauctions.com", "aerobid.com",
 ];
+// Listing / aggregator sites: never "Verified". Items only found there show as "Unverified lead".
+const AGGREGATORS = [
+  "tenderdetail.com", "tendersinfo.com", "globaltenders.com", "tender247.com", "bidassist.com", "tendertiger.com", "eauctionsindia.com",
+  "foreclosureindia.com", "bankauctions.in", "auctionbazaar.com", "controller.com", "machinio.com", "aircraft.com", "globalair.com",
+  "avbuyer.com", "aso.com", "trade-a-plane.com", "planecheck.com", "mylittlesalesman.com", "auctionzip.com", "liveauctioneers.com",
+  "proxibid.com", "hibid.com", "equipmentfacts.com", "airfleets.net", "planespotters.net",
+];
+export const isAggregator = (url: string) => {
+  try { const h = new URL(url).hostname.toLowerCase().replace(/^www\./, ""); return AGGREGATORS.some((d) => h === d || h.endsWith("." + d)); }
+  catch { return false; }
+};
 export function siteTrust(url: string): { trusted: boolean; kind: string; host: string } {
   let host = "";
   try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch { return { trusted: false, kind: "bad", host }; }
+  if (isAggregator(url)) return { trusted: false, kind: "aggregator", host };
   if (GOV.test(host)) return { trusted: true, kind: "government", host };
   if (TRUSTED.some((d) => host === d || host.endsWith("." + d))) return { trusted: true, kind: "recognised", host };
   return { trusted: false, kind: "unknown", host };
@@ -218,5 +230,6 @@ export function cleanSweepItem(x: any): AvItem | null {
     contact_name: str(x.contact_name, 200), contact_email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x.contact_email ?? "")) ? String(x.contact_email) : null,
     contact_phone: str(x.contact_phone, 60), official_url: url, other_links: others, description: desc,
     dedup_key: str(x.msn_or_serial, 40) ?? str(x.registration_mark, 20) ?? serialOf(all), verified: false,
+    extra: x.lead === true || isAggregator(url) ? { lead: true } : {},
   };
 }

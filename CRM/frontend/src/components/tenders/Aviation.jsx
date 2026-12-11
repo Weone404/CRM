@@ -11,7 +11,7 @@ import AppleSelect from '../ui/AppleSelect';
 import Icon from '../icons';
 import { Pill, Empty } from './ui';
 import { rpc, friendly, avFn, STAGE, WITHIN, when, dateLabel } from './kit';
-import { ASSETS, ASSET, REGIONS, SOURCES, AV_SORTS, flag, priceLabel, avDays } from './av';
+import { ASSETS, ASSET, REGIONS, SOURCES, AV_SORTS, flag, priceLabel, avDays, isLead } from './av';
 import AvSheet from './AvSheet';
 import AvContacts from './AvContacts';
 
@@ -228,7 +228,9 @@ function AvCard({ a, onOpen, onQuick, busy, canAssignMe }) {
             <span className={`td-count-chip ${d.cls}`}>{a.live ? d.text : 'Closed'}</span>
             <span className="td-pill" title={a.country || 'Country not stated'} style={{ background: 'rgba(118,118,128,0.10)' }}>{flag(a.country)} {a.country || 'Intl'}</span>
             <Pill tone="teal">{ASSET[a.asset_type] || a.asset_type}</Pill>
-            {a.verified ? <Pill tone="green" title={a.verify_note || ''}>Verified</Pill> : <Pill tone="orange" title={a.verify_note || ''}>Needs check</Pill>}
+            {a.verified ? <Pill tone="green" title={a.verify_note || ''}>Verified</Pill>
+              : isLead(a) ? <Pill tone="red" title={a.verify_note || ''}>Unverified lead</Pill>
+                : <Pill tone="orange" title={a.verify_note || ''}>Needs check</Pill>}
             {a.is_new && <Pill tone="blue">New</Pill>}
             {a.also_listed > 0 && <Pill tone="purple" title="The same asset was found on other sites">Also listed {a.also_listed}×</Pill>}
             {a.stage !== 'new' && <Pill tone={STAGE[a.stage]?.tone}>{STAGE[a.stage]?.label}</Pill>}
