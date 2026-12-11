@@ -173,7 +173,11 @@ export function parseIbbi(html: string, today: string): AvItem[] {
 const COUNTRIES: [RegExp, string][] = [[/\b(US|USA|United States)\b/, "US"], [/\b(UK|United Kingdom|England|Scotland)\b/, "GB"],
   [/\bCanada\b/, "CA"], [/\bGermany\b/, "DE"], [/\bFrance\b/, "FR"], [/\bIreland\b/, "IE"], [/\bNetherlands\b/, "NL"], [/\bSpain\b/, "ES"],
   [/\bItaly\b/, "IT"], [/\bMexico\b/, "MX"], [/\bIndia\b/, "IN"], [/\b(UAE|Dubai|United Arab Emirates)\b/, "AE"], [/\bSingapore\b/, "SG"],
-  [/\bAustralia\b/, "AU"], [/\bBrazil\b/, "BR"]];
+  [/\bAustralia\b/, "AU"], [/\bBrazil\b/, "BR"], [/\bBangladesh\b/, "BD"], [/\b(Kenya|Nairobi)\b/, "KE"], [/\bNepal\b/, "NP"],
+  [/\bPakistan\b/, "PK"], [/\bSri Lanka\b/, "LK"], [/\bNigeria\b/, "NG"], [/\bSouth Africa\b/, "ZA"], [/\bSaudi\b/, "SA"], [/\bQatar\b/, "QA"],
+  [/\bIndonesia\b/, "ID"], [/\bMalaysia\b/, "MY"], [/\bPhilippines\b/, "PH"], [/\bThailand\b/, "TH"], [/\bVietnam\b/, "VN"], [/\bJapan\b/, "JP"],
+  [/\bChina\b/, "CN"], [/\bRussia\b/, "RU"], [/\bTurkey|Türkiye\b/, "TR"], [/\bEgypt\b/, "EG"], [/\bArgentina\b/, "AR"], [/\bNew Zealand\b/, "NZ"],
+  [/\bOman\b/, "OM"], [/\bKuwait\b/, "KW"], [/\bBahrain\b/, "BH"]];
 export const countryIn = (s: string) => COUNTRIES.find(([re]) => re.test(s))?.[1] ?? null;
 
 // deno-lint-ignore no-explicit-any
@@ -230,6 +234,36 @@ export function cleanSweepItem(x: any): AvItem | null {
     contact_name: str(x.contact_name, 200), contact_email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(x.contact_email ?? "")) ? String(x.contact_email) : null,
     contact_phone: str(x.contact_phone, 60), official_url: url, other_links: others, description: desc,
     dedup_key: str(x.msn_or_serial, 40) ?? str(x.registration_mark, 20) ?? serialOf(all), verified: false,
-    extra: x.lead === true || isAggregator(url) ? { lead: true } : {},
+    extra: { ...(x.lead === true || isAggregator(url) ? { lead: true } : {}),
+      ...(/^https?:\/\//.test(String(x.news_url ?? "")) ? { news_url: String(x.news_url).slice(0, 1000) } : {}) },
   };
+}
+
+// ---------------------------------------------------------------------------------------------- news leads (Google News RSS)
+// A news story is never an auction notice: it becomes an "Unverified lead" and the Mac web search tries to find the official notice.
+const NEWS_ASSET = /\b(aircraft|airplanes?|aeroplanes?|planes?|jets?|jetliners?|airliners?|helicopters?|choppers?|turboprops?|airframes?|engines?|APUs?|avionics|landing gear|aircraft parts|boeing|airbus|atr ?\d+|dash ?8|cessna|embraer|bombardier|gulfstream|learjet|king air|sikorsky|bell \d{3}|mi-\d+|c-130|hercules)\b/i;
+const NEWS_SALE = /\b(auction(s|ed|ing)?|e-auction|to (sell|auction)|for sale|on sale|put up for sale|sale notice|disposal|dispose|scrap(ped|ping|yard)?|headed for scrap|liquidat(ion|or|ed)|repossess(ed|ion)?|seized|bids? (invited|sought)|tender for (the )?sale|surplus|sell(s|ing)? off)\b/i;
+const NEWS_NOT = /\b(fuel|saf|spectrum|slots?|watch|painting|art|car|cars|boat|yacht|stamp|coin|toy|model kit|shares?|stock|ipo|ticket|seat sale|fare sale|black friday|flash sale)\b/i;
+export const newsRelevant = (t: string) => NEWS_ASSET.test(t) && NEWS_SALE.test(t) && !NEWS_NOT.test(t);
+
+export function parseGoogleNews(xml: string, day: string, maxAgeDays = 7): AvItem[] {
+  const since = new Date(new Date(day).getTime() - maxAgeDays * 864e5);
+  const out: AvItem[] = [];
+  for (const raw of xml.split(/<item>/i).slice(1)) {
+    const tag = (n: string) => unescape(raw.match(new RegExp(`<${n}[^>]*>([\\s\\S]*?)</${n}>`, "i"))?.[1] ?? "").trim();
+    const full = tag("title"), link = tag("link"), outlet = tag("source");
+    const site = raw.match(/<source url="([^"]+)"/i)?.[1] ?? null;
+    const pub = new Date(tag("pubDate"));
+    const title = outlet && full.endsWith(` - ${outlet}`) ? full.slice(0, -(outlet.length + 3)) : full;
+    if (!title || !/^https?:\/\//.test(link) || !newsRelevant(title)) continue;
+    if (!Number.isNaN(pub.getTime()) && pub < since) continue;
+    out.push({
+      source_key: tag("guid") || link, title: title.slice(0, 380), asset_type: classify(title), country: countryIn(title),
+      official_url: link, description: `${outlet || "News"}${Number.isNaN(pub.getTime()) ? "" : `, ${pub.toISOString().slice(0, 10)}`}: ${title}`,
+      other_links: site ? [{ label: `${outlet || "News site"} (home page)`, url: site }] : [], dedup_key: serialOf(title),
+      verified: false, verify_note: `Unverified lead (news): ${outlet || "news story"}. Find the official notice before acting`,
+      extra: { lead: true, news: true, outlet, published: Number.isNaN(pub.getTime()) ? null : pub.toISOString() },
+    });
+  }
+  return out;
 }

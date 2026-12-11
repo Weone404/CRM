@@ -9,9 +9,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 import { asUser, cors, cronOk, HttpError, json, rpc } from "../_shared/ads_deno.ts";
-import { type AvItem, cleanSweepItem, hgpRecent, isAviation, parseGsa, parseHgpPage, parseIbbi, siteTrust, text } from "../_shared/av_parse.ts";
+import { type AvItem, cleanSweepItem, hgpRecent, isAviation, parseGoogleNews, parseGsa, parseHgpPage, parseIbbi, siteTrust, text } from "../_shared/av_parse.ts";
 
-const BUILD = "aviation-2";
+const BUILD = "aviation-3";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const IBBI_TERMS = ["aircraft", "helicopter", "airline", "airways", "aviation", "aero", "avionics", "landing gear", "APU", "engine"];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -64,6 +64,32 @@ async function hgp(day: string): Promise<AvItem[]> {
     await sleep(500);
   }
   return out;
+}
+
+// News leads: Google News in several country editions. Never verified; the Mac web search follows them up.
+const NEWS_QUERIES = ['aircraft auction', 'helicopter auction', 'aircraft "e-auction"', 'aircraft disposal sale', 'aircraft engine auction',
+  'aircraft scrap sale', 'repossessed aircraft', 'seized aircraft auction', 'aircraft liquidation sale'];
+const NEWS_EDITIONS = [['en-IN', 'IN'], ['en-US', 'US'], ['en-GB', 'GB'], ['en-AE', 'AE'], ['en-SG', 'SG'], ['en-AU', 'AU']];
+async function news(day: string): Promise<AvItem[]> {
+  const seen = new Map<string, AvItem>(), titles = new Set<string>();
+  let ok = 0;
+  for (const [hl, gl] of NEWS_EDITIONS) {
+    for (const q of NEWS_QUERIES) {
+      try {
+        const res = await get(`https://news.google.com/rss/search?q=${encodeURIComponent(q + " when:3d")}&hl=${hl}&gl=${gl}&ceid=${gl}:${hl.split("-")[0]}`, 20_000, "application/rss+xml,text/xml");
+        if (!res.ok) { await res.body?.cancel(); continue; }
+        ok++;
+        for (const it of parseGoogleNews(await res.text(), day, 3)) {
+          const tk = it.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 60);   // same story, many outlets
+          if (titles.has(tk)) continue;
+          titles.add(tk); seen.set(it.source_key, it);
+        }
+      } catch { /* next query */ }
+      await sleep(400);
+    }
+  }
+  if (!ok) throw new Error("Google News could not be read");
+  return [...seen.values()].slice(0, 25);
 }
 
 // ------------------------------------------------------------------------------------------------ link check for web items
@@ -127,18 +153,18 @@ async function official(kind: "official" | "manual", by: string | null) {
   const day = today();
   const errors: string[] = [];
   const counts: Record<string, unknown> = {};
-  for (const [name, fn] of [["gsa", gsa], ["ibbi", ibbi], ["hgp", hgp]] as const) {
+  for (const [name, fn] of [["gsa", gsa], ["ibbi", ibbi], ["hgp", hgp], ["news", news]] as const) {
     try {
       const items = await fn(day);
       counts[name] = await rpc("svc_av_save", { p_run: begin.run_id, p_source: name, p_items: items });
     } catch (e) { errors.push(`${name}: ${String((e as Error).message ?? e).slice(0, 150)}`); }
   }
-  const status = errors.length === 0 ? "ok" : errors.length < 3 ? "partial" : "error";
+  const status = errors.length === 0 ? "ok" : errors.length < 4 ? "partial" : "error";
   return { ...(await finish(begin.run_id, status, errors.join("; ") || null)), counts };
 }
 
 // ------------------------------------------------------------------------------------------------ Mac web sweep
-const PROMPT = (day: string, known: unknown) => `Today is ${day} (India time). You are an aviation-asset research assistant based in Delhi, India.
+const PROMPT = (day: string, known: unknown, leads: unknown) => `Today is ${day} (India time). You are an aviation-asset research assistant based in Delhi, India.
 Find NEW public auctions / sale tenders / disposal notices worldwide for aviation assets: aircraft, helicopters, aircraft or helicopter
 engines, APUs, landing gear, avionics and aircraft parts or components (repossessed, seized, surplus, scrap or liquidated).
 Sellers that count: governments and ministries, defence and police (surplus disposal), customs, courts and court-appointed
@@ -168,13 +194,16 @@ Rules:
 
 KNOWN (already in the CRM): ${JSON.stringify(known ?? []).slice(0, 12000)}
 
+NEWS LEADS to follow up first (news stories about possible sales; find each one's OFFICIAL notice and report it with
+"news_url" set to the story's url; skip any you cannot confirm): ${JSON.stringify(leads ?? []).slice(0, 6000)}
+
 Reply with ONE JSON object and nothing else:
 {"items": [{"title": "", "asset_type": "aircraft|helicopter|engine|apu|landing_gear|avionics|parts|ground_equipment",
  "country": "ISO 2-letter", "location": "", "seller": "", "seller_type": "government|court_liquidator|bank|customs|auction_house|airline|other",
  "platform": "", "official_url": "", "other_urls": [], "opens_on": "YYYY-MM-DD|null", "closes_on": "YYYY-MM-DD|null",
  "deposit_deadline": "YYYY-MM-DD|null", "reserve_price": number|null, "currency": "ISO 3-letter|null", "price_text": "", "emd_text": "",
  "registration": "how to register / who may bid", "contact_name": "", "contact_email": "", "contact_phone": "",
- "msn_or_serial": "", "registration_mark": "", "lead": false, "description": "2-3 short sentences"}],
+ "msn_or_serial": "", "registration_mark": "", "lead": false, "news_url": null, "description": "2-3 short sentences"}],
  "notes": "one short sentence about what you searched"}`;
 
 async function sweepSave(runId: number, raw: unknown[], error: string | null) {
@@ -197,9 +226,9 @@ Deno.serve(async (req) => {
     if (bridge) {
       if (!(await rpc("svc_amz_bridge_ok", { p_token: bridge }))) throw new HttpError(401, "Mac is not connected");
       if (b.action === "sweep_claim") {
-        const r = await rpc("svc_av_run_begin", { p_kind: "sweep" }) as { run_id?: number; known?: unknown };
+        const r = await rpc("svc_av_run_begin", { p_kind: "sweep" }) as { run_id?: number; known?: unknown; leads?: unknown };
         if (!r?.run_id) return json(req, 200, { job: null });
-        return json(req, 200, { job: { run_id: r.run_id, prompt: PROMPT(today(), r.known) } });
+        return json(req, 200, { job: { run_id: r.run_id, prompt: PROMPT(today(), r.known, r.leads) } });
       }
       if (b.action === "sweep_save" && Number(b.run_id) > 0) {
         const job = sweepSave(Number(b.run_id), Array.isArray(b.items) ? b.items : [], b.error ? String(b.error).slice(0, 300) : null)

@@ -3,7 +3,8 @@
 --
 --   browser                         only api_av_* (same people as Tenders: crm_private.td_can_view / td_can_manage)
 --   aviation-auctions Edge Function only svc_av_*:
---     {action:"auto"}   pg_cron 06:15 IST: official sources (GSA Auctions feed, IBBI liquidation notices, Heritage Global).
+--     {action:"auto"}   pg_cron 06:15 IST: official sources (GSA Auctions feed, IBBI liquidation notices, Heritage Global)
+--                       plus news leads (Google News; always "Unverified lead", followed up by the Mac web search).
 --     sweep_claim/save  the Mac Mini helper (bridge token), once a day Mon-Sat 10:45-17:00 IST: Claude searches the web for
 --                       new auctions worldwide. The Edge Function opens every link itself before an item can be "Verified".
 --
@@ -16,7 +17,7 @@
 -- =====================================================================================================================
 CREATE TABLE IF NOT EXISTS public.av_auction (
   id bigserial PRIMARY KEY,
-  source text NOT NULL,                                    -- gsa | ibbi | hgp | web
+  source text NOT NULL,                                    -- gsa | ibbi | hgp | news | web
   source_key text NOT NULL,                                -- lot / notice / post id, or the normalised URL
   dedup_key text,                                          -- aircraft serial (MSN) or registration, normalised
   duplicate_of bigint REFERENCES public.av_auction(id) ON DELETE SET NULL,
@@ -427,8 +428,11 @@ BEGIN
   INSERT INTO public.av_run (kind, started_by) VALUES (p_kind, p_by) RETURNING * INTO r;
   RETURN jsonb_build_object('run_id', r.id, 'kind', r.kind,
     'known', CASE WHEN p_kind = 'sweep' THEN coalesce((SELECT jsonb_agg(jsonb_build_object('title', left(a.title, 120), 'url', a.official_url, 'closes_on', a.closes_on))
-                    FROM (SELECT * FROM public.av_auction a WHERE a.duplicate_of IS NULL AND crm_private.av_is_live(a)
-                           ORDER BY a.first_seen DESC LIMIT 150) a), '[]') END);
+                    FROM (SELECT * FROM public.av_auction a WHERE a.duplicate_of IS NULL AND a.source <> 'news' AND crm_private.av_is_live(a)
+                           ORDER BY a.first_seen DESC LIMIT 150) a), '[]') END,
+    'leads', CASE WHEN p_kind = 'sweep' THEN coalesce((SELECT jsonb_agg(jsonb_build_object('title', left(a.title, 160), 'url', a.official_url, 'outlet', a.extra->>'outlet'))
+                    FROM (SELECT * FROM public.av_auction a WHERE a.source = 'news' AND a.duplicate_of IS NULL AND a.stage <> 'skipped'
+                           AND a.first_seen > now() - interval '7 days' ORDER BY a.first_seen DESC LIMIT 30) a), '[]') END);
 END $$;
 
 -- Upserts items from one source. Each item: {source_key, title, asset_type, country, location, seller, seller_type, platform,
@@ -440,7 +444,7 @@ DECLARE
   it jsonb; a public.av_auction; old public.av_auction; n_new int := 0; n_upd int := 0; dup bigint; k text; dk text;
   t text; new_ids bigint[] := '{}';
 BEGIN
-  IF p_source NOT IN ('gsa', 'ibbi', 'hgp', 'web') THEN RAISE EXCEPTION 'unknown source' USING ERRCODE = 'PT422'; END IF;
+  IF p_source NOT IN ('gsa', 'ibbi', 'hgp', 'news', 'web') THEN RAISE EXCEPTION 'unknown source' USING ERRCODE = 'PT422'; END IF;
   FOR it IN SELECT * FROM jsonb_array_elements(coalesce(p_items, '[]')) LOOP
     k := left(nullif(btrim(it->>'source_key'), ''), 500);
     IF k IS NULL OR nullif(btrim(it->>'title'), '') IS NULL OR coalesce(it->>'official_url', '') !~ '^https?://' THEN CONTINUE; END IF;
@@ -476,7 +480,12 @@ BEGIN
         coalesce(it->'extra', '{}'))
       RETURNING * INTO a;
       IF dup IS NULL THEN n_new := n_new + 1; new_ids := new_ids || a.id; END IF;
-      PERFORM crm_private.av_contact_touch(a);
+      -- the web search found the official notice behind a news lead: the lead now points to it
+      IF dup IS NULL AND it->'extra' ? 'news_url' THEN
+        UPDATE public.av_auction x SET duplicate_of = a.id
+         WHERE x.source = 'news' AND x.official_url = it->'extra'->>'news_url' AND x.duplicate_of IS NULL;
+      END IF;
+      IF p_source <> 'news' THEN PERFORM crm_private.av_contact_touch(a); END IF;
     ELSE
       UPDATE public.av_auction x SET
         title = left(btrim(it->>'title'), 400), asset_type = t, last_seen = now(),

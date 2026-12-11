@@ -94,3 +94,13 @@ Deno.test("aggregator listings become unverified leads", () => {
   const it = cleanSweepItem({ title: "Cessna 172 aircraft auction", official_url: "https://www.controller.com/listings/1", closes_on: "2027-01-10" })!;
   assertEquals(it.extra, { lead: true });
 });
+
+Deno.test("news: only aircraft-sale stories become leads", async () => {
+  const { parseGoogleNews, newsRelevant } = await import("../../functions/_shared/av_parse.ts");
+  const items = parseGoogleNews(read("gnews.xml"), TODAY);
+  const t = items.map((i) => i.title);
+  assert(t.some((x) => /ATR 72 and Dash 8/.test(x)), `Bangladesh ATR/Dash 8 scrap sale: ${t.join(" | ")}`);
+  assert(!t.some((x) => /Synthetic Aviation Fuel|Watch Auction|fighter jet AMCA/i.test(x)), "no fuel / watch / defence-deal noise");
+  assert(items.every((i) => i.verified === false && /^Unverified lead \(news\)/.test(i.verify_note!)));
+  assert(newsRelevant("City of Keene auctioning off airplane, salt spreaders"));
+});

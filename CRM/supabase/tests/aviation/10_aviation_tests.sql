@@ -86,6 +86,14 @@ SELECT pg_temp.ok((public.api_vault_overview()->'aviation_auctions'->'gsa_key'->
   AND (public.svc_av_secrets()->>'gsa_key') LIKE 'abcd%' AND public.api_vault_overview() ? 'tenderdetail', 'A30 key on the Vault page, earlier entries kept');
 SELECT public.api_av_gsa_key_remove();
 SELECT pg_temp.ok(NOT (public.api_vault_overview()->'aviation_auctions'->'gsa_key'->>'set')::boolean, 'A31 key removed');
+DO $$ DECLARE r jsonb; rid bigint; BEGIN
+  rid := (SELECT max(id) FROM public.av_run);
+  PERFORM public.svc_av_save(rid, 'news', '[{"source_key":"g1","title":"Bangladesh to sell five ATR 72 as scrap","asset_type":"aircraft","official_url":"https://news.google.com/a1","verified":false,"verify_note":"Unverified lead (news): X","extra":{"lead":true,"news":true,"outlet":"X"}}]');
+  PERFORM pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.av_contact WHERE org IS NULL OR org = 'X') AND (SELECT count(*) FROM public.av_auction WHERE source = 'news') = 1,
+    'A34 news lead saved, not added as a seller');
+  PERFORM public.svc_av_save(rid, 'web', '[{"source_key":"https://caab.gov.bd/sale/1","title":"Sale of five ATR 72 aircraft as scrap","official_url":"https://caab.gov.bd/sale/1","verified":true,"extra":{"news_url":"https://news.google.com/a1"}}]');
+  PERFORM pg_temp.ok((SELECT duplicate_of IS NOT NULL FROM public.av_auction WHERE source = 'news'), 'A35 official notice found for a news lead: the lead folds into it');
+END $$;
 SELECT pg_temp.ok(crm_private.av_region('ae') = 'Middle East & Asia' AND crm_private.av_region('GB') = 'UK & Europe'
   AND crm_private.av_region(NULL) = 'Other', 'A32 regions');
 SET ROLE anon;

@@ -8,7 +8,7 @@ export const ASSETS = [
 ];
 export const ASSET = Object.fromEntries(ASSETS.map((a) => [a.id, a.label]));
 export const REGIONS = ['India', 'USA', 'UK & Europe', 'Middle East & Asia', 'Other'];
-export const SOURCES = { gsa: 'GSA Auctions (US Govt)', ibbi: 'IBBI (India)', hgp: 'Heritage Global', web: 'Daily web search' };
+export const SOURCES = { gsa: 'GSA Auctions (US Govt)', ibbi: 'IBBI (India)', hgp: 'Heritage Global', web: 'Daily web search', news: 'News leads' };
 export const SELLER_TYPES = {
   government: 'Government', court_liquidator: 'Court / liquidator', bank: 'Bank', customs: 'Customs', auction_house: 'Auction house', airline: 'Airline',
 };

@@ -166,6 +166,10 @@ export default function Aviation({ access, staff, me }) {
             <AppleSelect value={f.sort} onChange={(e) => setF({ sort: e.target.value })} aria-label="Sort">
               {AV_SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
             </AppleSelect>
+            <AppleSelect value={f.source} onChange={(e) => setF({ source: e.target.value })} aria-label="Found by">
+              <option value="">All sources</option>
+              {Object.entries(SOURCES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </AppleSelect>
             <button type="button" className="td-chip" aria-pressed={f.verified} onClick={() => setF({ verified: !f.verified })}>Verified only</button>
             <AppleSelect value={f.status} onChange={(e) => setF({ status: e.target.value })} aria-label="Status">
               <option value="live">Live</option><option value="closed">Closed</option><option value="all">All</option>
