@@ -8,7 +8,8 @@ import { navigate } from '../utils/route';
 //  - one budget for all ads, typed as a day, week, month or custom number of days; Meta gets the daily amount (154);
 //  - the Daily Lead Analyst's review, its automatic change (with Undo) and what waits for approval (153);
 //  - every reel: spend, leads, called, Qualified, on / off;
-//  - leads still waiting for a first call.
+//  - leads still waiting for a first call;
+//  - the automatic money split, pre-graded leads and how much Meta learns from Qualified leads (164).
 // Details live one step deeper: Plan (strategy, insights, reports) and Settings (rules, health, setup).
 
 const C = { green: '#1E7B34', red: '#C4261D', amber: '#B25E00', blue: '#0088FF', soft: 'rgba(118,118,128,0.08)', line: 'rgba(118,118,128,0.16)' };
@@ -240,7 +241,7 @@ function Review({ access }) {
 }
 
 // ---------------------------------------------------------------- reels
-function Reels({ b, access, edge, reload, account }) {
+function Reels({ b, access, edge, reload, account, sm }) {
   const reels = b?.reels || [];
   if (!reels.length) return null;
   const flip = (r) => {
@@ -288,6 +289,10 @@ function Reels({ b, access, edge, reload, account }) {
               {stat('Per lead', leads ? inr(Number(r.spend) / leads) : '–')}
               {stat('Qualified', `${num(r.good)} of ${num(r.called)}`, Number(r.good) > 0 ? C.green : undefined)}
             </div>
+            {on && sm?.reels?.[r.ad_id] && (
+              <div className="text-[11px] mt-1.5 text-glass-muted" data-testid="reel-money">
+                {sm.reels[r.ad_id].judged ? `Judged: ${inr(sm.reels[r.ad_id].measure)} per ${sm.by_good ? 'good lead' : 'lead'}` : 'Not judged yet: needs ₹300 spent and 5 called leads'}
+                {(sm.log || []).find((g) => g.object_id === r.ad_id || g.object_id === r.adset_id) ? ` · ${(sm.log || []).find((g) => g.object_id === r.ad_id || g.object_id === r.adset_id).why}` : ''}</div>)}
             {on && share !== null && (
               <div className="mt-2 flex items-center gap-2" title="Share of all ad money spent in the last 7 days">
                 <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: C.line }}>
@@ -296,6 +301,36 @@ function Reels({ b, access, edge, reload, account }) {
               </div>)}
           </div>);
       })}
+    </section>);
+}
+
+function Smart({ sm, access, reload }) {
+  if (!sm) return null;
+  const log = (sm.log || []).filter((g) => g.kind !== 'undo').slice(0, 3);
+  const undo = (g) => { if (window.confirm('Undo this money change?')) run(rpc('api_ads_meta_alloc_undo', { p_id: g.id }), 'Undone: Meta changes back within minutes').then(reload); };
+  const waiting = Number(sm.pregrade?.likely || 0) + Number(sm.pregrade?.nios || 0);
+  const t = sm.teach || {};
+  return (
+    <section className="glass-card p-4 space-y-2" aria-labelledby="smart-h" data-testid="today-smart">
+      <div className="flex items-center justify-between gap-2">
+        <h3 id="smart-h" className="font-bold text-base">Money split</h3>
+        <span className="text-xs text-glass-muted">{sm.on ? 'automatic · daily 11:20' : 'switched off'}</span></div>
+      <div className="text-xs text-glass-secondary">
+        {sm.by_good ? 'Reels are compared on cost per good lead (Qualified, or NIOS route that is interested).'
+          : `Reels are compared on cost per lead until ${num(sm.good_min)} leads are graded good (now ${num(sm.good_all)}).`}
+        {' '}A reel is judged after ₹300 spent and 5 called leads. The total never changes.</div>
+      {log.length ? log.map((g) => (
+        <div key={g.id} className="flex items-start gap-2 text-sm border-t pt-2" style={{ borderColor: C.line }}>
+          <div className="min-w-0 flex-1"><div>{g.why}</div>
+            <div className="text-[11px] text-glass-muted">{g.day}{g.status ? ` · ${g.status === 'done' ? 'done in Meta' : g.status}` : ''}{g.error ? ` · ${g.error}` : ''}{g.undone ? ' · undone' : ''}</div></div>
+          {access.can_approve && g.action_id && !g.undone && ['done', 'approved', 'pending'].includes(g.status) && <Btn ghost onClick={() => undo(g)}>Undo</Btn>}
+        </div>)) : <div className="text-sm text-glass-muted">No change yet: no reel is clearly better or worse.</div>}
+      {waiting > 0 && (
+        <div className="flex items-center justify-between gap-2 border-t pt-2" style={{ borderColor: C.line }}>
+          <div className="text-sm">{num(sm.pregrade.likely)} leads look qualified from the form{Number(sm.pregrade.nios) ? ` and ${num(sm.pregrade.nios)} are NIOS route` : ''}: confirm them after the call.</div>
+          <Btn onClick={() => navigate('metaads', 'leads')}>Leads</Btn></div>)}
+      <div className="text-xs text-glass-muted border-t pt-2" style={{ borderColor: C.line }}>
+        Meta learns from Qualified leads: {num(t.sent_28d)} of {num(t.needed)} sent in 28 days{Number(t.sent_28d) >= Number(t.needed) ? ' · enough to switch ads to Meta\'s quality-lead goal' : ''}.</div>
     </section>);
 }
 
@@ -317,14 +352,16 @@ function Waiting({ live }) {
 export default function AdsMetaToday({ access, edge }) {
   const [live, reloadLive] = useLoad(() => rpc('api_ads_meta_live').catch(() => null), [], { refreshMs: 60000 });
   const [b, reloadB] = useLoad(() => rpc('api_ads_meta_budget').catch(() => null), [], { refreshMs: 60000 });
-  const reload = () => { reloadLive(); reloadB(); };
+  const [sm, reloadSm] = useLoad(() => rpc('api_ads_meta_smart').catch(() => null), [], { refreshMs: 300000 });
+  const reload = () => { reloadLive(); reloadB(); reloadSm(); };
   return (
     <div className="space-y-3" data-testid="meta-today">
       <Stats live={live} b={b} />
       <MoneyWarning w={live?.wallet} />
       {b && <Budget key={`${b.set?.period}-${b.set?.amount}-${b.daily}`} b={b} live={live} edge={edge} reload={reload} />}
       <Review access={access} />
-      <Reels b={b} access={access} edge={edge} reload={reload} account={live?.wallet?.account} />
+      <Smart sm={sm} access={access} reload={reload} />
+      <Reels b={b} access={access} edge={edge} reload={reload} account={live?.wallet?.account} sm={sm} />
       <Waiting live={live} />
       {!b && live && <div className="text-xs text-glass-muted">The budget and reel numbers appear once the database update for this screen is in.</div>}
     </div>);

@@ -26,6 +26,13 @@ const QUALIFY_FIELDS = {
   charter: [['route', 'Route and date confirmed', 'yn'], ['pax', 'Passengers', 'text'], ['budget', 'Budget discussed', 'yn'],
     ['decision', 'Decision maker on the call', 'yn']],
 };
+// 164: a guess from the Meta form answers, shown until a counsellor sets the stage (label, colour, background)
+const PREGRADE = {
+  likely_qualified: ['Likely qualified', '#1E7B34', 'rgba(52,199,89,0.10)'],
+  nios_route: ['NIOS route (no Physics & Maths yet)', '#0060C0', 'rgba(0,136,255,0.08)'],
+  needs_check: ['Needs a check on the call', '#B25E00', 'rgba(255,149,0,0.10)'],
+  exploring: ['Just exploring', '#6E6E73', 'rgba(118,118,128,0.10)'],
+};
 const CONTACT = [['connected', 'Connected'], ['no_answer', 'No answer'], ['busy', 'Busy'], ['callback_requested', 'Call back later'], ['wrong_number', 'Wrong number']];
 
 // Where an Ads lead came from: Meta lead form, WhatsApp ad, Meta ad -> website, else the platform the board reports.
@@ -289,6 +296,20 @@ function LeadPanel({ id, pipe, stages, staff, canEdit, isAdmin, onClose, onChang
             </div>
             <CloseButton onClick={requestClose} />
           </div>
+
+          {l.pregrade?.grade && !['qualified', 'application_completed', 'admission_completed', 'lost'].includes(l.stage) && (() => {
+            const g = PREGRADE[l.pregrade.grade] || PREGRADE.needs_check;
+            return (
+              <div className="rounded-2xl p-3 flex items-start gap-3" style={{ background: g[2] }} data-testid="pregrade">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold" style={{ color: g[1] }}>From the form: {g[0]}</div>
+                  <div className="text-xs text-glass-secondary">{(l.pregrade.why || []).join(' · ')}</div>
+                  <div className="text-[11px] text-glass-muted mt-0.5">A guess from the answers only. Confirm it after the call, or change the stage below.</div>
+                </div>
+                {canWork && l.pregrade.grade === 'likely_qualified' && (
+                  <Btn tone="#34C759" disabled={busy} onClick={() => { setMore(true); setQualify({ ...(l.pregrade.prefill || {}) }); }}>Confirm Qualified</Btn>)}
+              </div>);
+          })()}
 
           <QuickActions phone={displayPhone(l.phone_e164)} email={l.email} name={l.name}
             waText={`Hello ${l.name}, this is We One Aviation regarding your enquiry.`} />
