@@ -4,6 +4,7 @@
 // Loop: ask the CRM for the next message (amazon-bridge Edge Function) -> run `claude -p` with NO tools -> send the answer back.
 // Safety:
 //  - Claude runs with every tool and MCP server disabled, in an empty folder: it can only read the text we give it and reply.
+//    One exception, the daily Aviation auctions web search: WebSearch + WebFetch only (reads public web pages, nothing else).
 //  - The CRM accepts only answers and *drafts* from here; drafts wait in Decisions for a human. Nothing is ever published.
 //  - The bridge token is the only secret here (in ~/.nitaniya-bridge/token, mode 600). Revoke it in CRM Settings any time.
 //  - Usage limit / errors: the message is released and retried later; after 3 tries the user gets a clear message.
@@ -447,12 +448,69 @@ async function studioJob() {
   return true;
 }
 
+// ---------------------------------------------------------------- Aviation auctions: daily web search (Tenders > Aviation auctions)
+// Once a day (Mon-Sat 10:45-17:00 IST; the CRM decides) Claude searches the web for new aviation auctions. This is the ONLY job
+// here that gets tools, and only two: WebSearch and WebFetch (read the web). No files, no shell, no MCP servers. What it returns is
+// data: the CRM re-opens every link itself before marking anything Verified, and nothing is ever sent to anyone.
+// Runs beside the chat loop (never blocks Amazon messages). Asked about every 20 minutes; the CRM says when there is work.
+const AV_URL = process.env.AV_URL || "https://syytqcadmtgowckdnbqh.supabase.co/functions/v1/aviation-auctions";
+const SWEEP_TIMEOUT_MS = 25 * 60e3;
+let sweepBusy = false, nextSweepAsk = Date.now() + 2 * 60e3;
+async function avCall(body) {
+  const res = await fetch(AV_URL, { method: "POST", headers: { "Content-Type": "application/json", "x-bridge-token": TOKEN },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.detail || `HTTP ${res.status}`);
+  return out;
+}
+function runClaudeWeb(text) {
+  return new Promise((resolve) => {
+    const args = ["-p", "--output-format", "json", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch",
+      "--strict-mcp-config", "--no-session-persistence", "--max-turns", "60"];
+    const p = spawn(CLAUDE, args, { cwd: WORKDIR, env: { ...process.env, CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1" } });
+    let out = "", err = "";
+    const timer = setTimeout(() => { p.kill("SIGTERM"); }, SWEEP_TIMEOUT_MS);
+    p.stdout.on("data", (d) => { out += d; if (out.length > 4e6) out = out.slice(-4e6); });
+    p.stderr.on("data", (d) => { err += d; });
+    p.on("error", (e) => { clearTimeout(timer); resolve({ ok: false, note: `Claude Code not found (${e.code})` }); });
+    p.on("close", (code) => {
+      clearTimeout(timer);
+      let r = null;
+      try { r = JSON.parse(out); } catch { /* not JSON */ }
+      const textOut = String(r?.result ?? out);
+      if (/usage limit|rate limit|limit reached/i.test(`${textOut}\n${err}`) && (code !== 0 || r?.is_error)) return resolve({ ok: false, note: "Claude usage limit reached" });
+      if (code !== 0 || r?.is_error) return resolve({ ok: false, note: `Claude stopped (${String(textOut || err).slice(0, 150)})` });
+      resolve({ ok: true, text: textOut });
+    });
+    p.stdin.end(text);
+  });
+}
+async function sweepTick() {
+  if (sweepBusy || Date.now() < nextSweepAsk) return;
+  nextSweepAsk = Date.now() + 20 * 60e3;
+  sweepBusy = true;
+  try {
+    const r = await avCall({ action: "sweep_claim" });
+    if (!r?.job) return;
+    log(`aviation auctions: web search ${r.job.run_id} started`);
+    const res = await runClaudeWeb(r.job.prompt);
+    const j = res.ok ? firstJson(res.text) : null;
+    const items = Array.isArray(j?.items) ? j.items.slice(0, 60) : [];
+    const error = !res.ok ? res.note : (j ? null : "Claude's reply was not JSON");
+    await avCall({ action: "sweep_save", run_id: r.job.run_id, items, error });
+    log(`aviation auctions: web search ${r.job.run_id} done, ${items.length} item(s)${error ? ` (${error})` : ""}`);
+  } catch (e) {
+    log("aviation auctions:", e.message);
+  } finally { sweepBusy = false; }
+}
+
 let pausedUntil = 0;
 let idleWait = IDLE_MS;           // grows 3 -> 6 -> 12 -> 15 s while nothing comes in; back to 3 s after any job
 log("Nitaniya Live Claude helper started. Claude:", CLAUDE);
 for (;;) {
   try {
     if (Date.now() > nextUpdate) await selfUpdate();
+    sweepTick();   // not awaited: the web search runs beside the chat loop
     // Claude messages first; photo jobs when there is no message (or while Claude's usage limit pauses messages)
     const r = Date.now() < pausedUntil ? null : await call({ action: "claim" });
     if (!r?.job) {

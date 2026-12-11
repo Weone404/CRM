@@ -4,12 +4,15 @@
 import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../backend/supabaseClient';
 export { rpc, friendly } from '../adsKit';
 
-export async function tdFn(action, body = {}, { timeout = 30000 } = {}) {
+export const tdFn = (action, body = {}, opts = {}) => edgeFn('tenderdetail-sync', action, body, opts);
+export const avFn = (action, body = {}, opts = {}) => edgeFn('aviation-auctions', action, body, opts);   // migration 165
+
+async function edgeFn(fn, action, body = {}, { timeout = 30000 } = {}) {
   const { data } = await supabase.auth.getSession();
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeout);
   try {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/tenderdetail-sync`, {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/${fn}`, {
       method: 'POST', signal: ctl.signal,
       headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${data.session?.access_token || ''}` },
       body: JSON.stringify({ action, ...body }),
@@ -18,7 +21,7 @@ export async function tdFn(action, body = {}, { timeout = 30000 } = {}) {
     if (!res.ok) throw Object.assign(new Error(out.detail || `Request failed (${res.status})`), { status: res.status });
     return out;
   } catch (e) {
-    if (e?.name === 'AbortError') throw new Error('TenderDetail is taking too long. Try again.');
+    if (e?.name === 'AbortError') throw new Error('This is taking too long. Try again.');
     throw e;
   } finally { clearTimeout(t); }
 }

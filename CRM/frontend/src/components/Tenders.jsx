@@ -4,6 +4,7 @@
 //   #/tenders                 list (filters are in the address: ?q=&query=&state=&within=&stage=&assignee=&status=&sort=)
 //   #/tenders?tdr=58885457    the same list with that tender open
 //   #/tenders/settings        sync health, TenderDetail sign-in, renewal, who can open Tenders
+//   #/tenders?src=av          Aviation auctions worldwide (tenders/Aviation.jsx, migration 165)
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate, useRoute, setParams } from '../utils/route';
 import { showToast } from '../utils/toast';
@@ -15,6 +16,7 @@ import { Pill, Empty } from './tenders/ui';
 import TenderSheet from './tenders/TenderSheet';
 import Card from './tenders/Card';
 import TenderSettings from './tenders/Settings';
+import Aviation from './tenders/Aviation';
 import { rpc, friendly, tdFn, STAGES, SORTS, WITHIN, RUN_STATUS, when, toCsv, download, closingGroup } from './tenders/kit';
 import './tenders/tenders.css';
 
@@ -45,6 +47,7 @@ function paramsFrom(f) {
 export default function Tenders({ access: shellAccess }) {
   const route = useRoute();
   const view = route.section === 'settings' ? 'settings' : 'list';
+  const src = route.params.src === 'av' ? 'av' : 'td';
   const [meta, setMeta] = useState(() => read(CACHE));
   const [list, setList] = useState({ rows: [], total: 0 });
   const [loading, setLoading] = useState(true);
@@ -70,7 +73,7 @@ export default function Tenders({ access: shellAccess }) {
     } catch (e) { if (my === seq.current) setErr(friendly(e)); } finally { if (my === seq.current) setLoading(false); }
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadMeta(); }, [loadMeta]);
-  useEffect(() => { if (view === 'list') load(); }, [load, view]);
+  useEffect(() => { if (view === 'list' && src === 'td') load(); }, [load, view, src]);
   useEffect(() => { setSearch(route.params.q || ''); }, [route.params.q]);
   // Search waits for a short pause in typing.
   useEffect(() => {
@@ -112,7 +115,7 @@ export default function Tenders({ access: shellAccess }) {
   };
   // Laptop keys: up/down (or j/k) move, Enter opens, Esc closes (the panel handles Esc itself).
   useEffect(() => {
-    if (view !== 'list' || openTdr) return undefined;
+    if (view !== 'list' || openTdr || src !== 'td') return undefined;
     const onKey = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(e.target?.tagName || '') || e.target?.isContentEditable) return;
       if (e.key === 'Enter' && e.target && e.target !== document.body && !e.target.closest?.('.td-tcard')) return;   // Enter on a button keeps working
@@ -124,7 +127,7 @@ export default function Tenders({ access: shellAccess }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, openTdr, list.rows, cursor]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, openTdr, list.rows, cursor, src]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const t = list.rows[cursor];
     if (t) document.querySelector(`[data-tdr="${t.tdr}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -185,11 +188,12 @@ export default function Tenders({ access: shellAccess }) {
         <div className="min-w-0">
           <h1 className="td-title">Tenders</h1>
           <div className="td-sub">
-            From TenderDetail · {lastRun?.finished_at ? `synced ${when(lastRun.finished_at)}` : 'syncs daily at 6:07 AM'}
+            {src === 'av' && view === 'list' ? 'Aircraft, helicopters, engines and parts sold by governments, courts, banks and auctioneers'
+              : <>From TenderDetail · {lastRun?.finished_at ? `synced ${when(lastRun.finished_at)}` : 'syncs daily at 6:07 AM'}</>}
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {access.can_manage && view === 'list' && (
+          {access.can_manage && view === 'list' && src === 'td' && (
             <button type="button" className="td-btn td-btn-plain td-btn-sm" onClick={refreshNow} title="Sign in to TenderDetail and fetch new tenders now (once an hour)"><Icon name="refresh" size={16} />Fetch from TenderDetail</button>
           )}
           <button type="button" className="td-btn td-btn-plain td-btn-sm" onClick={() => navigate('tenders', view === 'settings' ? null : 'settings')}>
@@ -198,14 +202,21 @@ export default function Tenders({ access: shellAccess }) {
         </div>
       </div>
 
-      {runBad && view === 'list' && (
+      {view === 'list' && (
+        <div className="td-chips mb-3" role="tablist" aria-label="Source">
+          <button type="button" className="td-chip" role="tab" aria-selected={src === 'td'} aria-pressed={src === 'td'} onClick={() => navigate('tenders', null, {}, { replace: true, scroll: false })}>TenderDetail</button>
+          <button type="button" className="td-chip" role="tab" aria-selected={src === 'av'} aria-pressed={src === 'av'} onClick={() => navigate('tenders', null, { src: 'av' }, { replace: true, scroll: false })}><Icon name="plane" size={15} />Aviation auctions</button>
+        </div>
+      )}
+
+      {runBad && view === 'list' && src === 'td' && (
         <div className="td-banner mb-3">
           <span className="flex-1">Last sync: <b>{RUN_STATUS[lastRun.status]?.[0]}</b>. {lastRun.error || ''}</span>
           <button type="button" className="td-btn td-btn-sm td-btn-soft" onClick={() => navigate('tenders', 'settings')}>Open Settings</button>
         </div>
       )}
 
-      {view === 'settings' ? <TenderSettings access={access} onChanged={() => { loadMeta(); }} /> : (
+      {view === 'settings' ? <TenderSettings access={access} onChanged={() => { loadMeta(); }} /> : src === 'av' ? <Aviation access={access} staff={meta?.staff || []} me={me} /> : (
         <>
           <div className="td-tiles mb-4">
             <Tile n={counts.live} l="Live tenders" on={() => only({})} />
@@ -340,7 +351,7 @@ export default function Tenders({ access: shellAccess }) {
         </>
       )}
 
-      {openTdr && <TenderSheet tdr={openTdr} staff={meta?.staff || []} me={me} onClose={close} onChanged={(row) => { patchRow(row); loadMeta(); }} />}
+      {openTdr && src === 'td' && <TenderSheet tdr={openTdr} staff={meta?.staff || []} me={me} onClose={close} onChanged={(row) => { patchRow(row); loadMeta(); }} />}
     </div>
   );
 }

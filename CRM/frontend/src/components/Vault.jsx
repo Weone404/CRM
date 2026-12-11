@@ -140,11 +140,14 @@ function buildGroups(o) {
         { id: 'td:login', store: 'td', name: 'login_id', label: 'Login ID', kind: 'id', ...(o?.tenderdetail?.login_id || { set: false }) },
         { id: 'td:password', store: 'td', name: 'password', label: 'Password', kind: 'secret', ...(o?.tenderdetail?.password || { set: false }) },
       ] },
+    { id: 'aviation', name: 'Aviation auctions', summary: 'Optional free key for the US government auctions feed (api.data.gov); without it a shared demo key is used',
+      items: [{ id: 'av:gsa', store: 'av', name: 'gsa_key', label: 'GSA Auctions key (api.data.gov)', kind: 'secret', optional: true,
+        hint: 'Free at api.data.gov/signup', ...(o?.aviation_auctions?.gsa_key || { set: false }) }] },
     { id: 'inbound', name: 'Sending data into the CRM', summary: 'Addresses and tokens other systems use',
       items: INBOUND.map((c) => ({ ...c, store: 'inbound', name: c.id, kind: c.token ? 'token' : 'url', ...(c.token ? (o?.inbound?.[c.id] || { set: false }) : { set: true }) })) },
   ];
   for (const g of groups) {
-    const missing = g.items.filter((i) => !i.set && i.kind !== 'url').length;
+    const missing = g.items.filter((i) => !i.set && i.kind !== 'url' && !i.optional).length;
     const problems = (g.tests || []).filter((t) => t.bad).length + (g.notes || []).length + g.items.filter((i) => i.warn || i.test?.ok === false).length;
     g.problems = problems; g.missing = missing; g.saved = g.items.filter((i) => i.set).length;
   }
@@ -160,6 +163,7 @@ async function saveItem(item, value, o) {
     const s = o?.ads_status?.site || {};
     return rpc('api_ads_site_settings_save', { p_gsc_url: item.name === 'gsc' ? v : (s.gsc_url || ''), p_ga4_property: item.name === 'ga4' ? v : (s.ga4_property || '') });
   }
+  if (item.store === 'av') return rpc('api_av_gsa_key_save', { p_key: v });
   if (item.store === 'td') return rpc('api_td_credentials_save', { p_login_id: item.name === 'login_id' ? v : null, p_password: item.name === 'password' ? v : null });
   if (item.store === 'ai') return rpc('ai_integration_set', { provider: item.name, api_key: v, enabled: true });
   if (item.store === 'fb') return fb(`/integrations/${item.name}`, 'POST', { value: v });
@@ -174,6 +178,7 @@ async function removeItem(item) {
   if (item.store === 'ads') return rpc('api_ads_secret_delete', { p_name: item.name });
   if (item.store === 'amz') return rpc('api_vault_amz_remove', { p_name: item.name });
   if (item.store === 'td') return rpc('api_td_credentials_remove', { p_which: item.name });
+  if (item.store === 'av') return rpc('api_av_gsa_key_remove');
   if (item.store === 'ai') return rpc('ai_integration_delete', { provider: item.name });
   if (item.store === 'fb') return fb(`/integrations/${item.name}`, 'DELETE');
   throw new Error('This item cannot be removed here');

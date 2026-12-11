@@ -6,6 +6,7 @@ import { RUN_STATUS, when } from './kit';
 
 export default function TendersBrief({ go }) {
   const [s, , err] = useLoad(() => rpc('api_td_summary'), [], { onFocus: false });
+  const [av] = useLoad(() => rpc('api_av_summary').catch(() => null), [], { onFocus: false });   // migration 165
   if (err || !s?.can_view) return null;
   const c = s.counts || {};
   const run = s.last_run;
@@ -31,6 +32,13 @@ export default function TendersBrief({ go }) {
         {cell(c.closing_48h, 'Closing in 48h', { within: '2' }, true)}
         {cell(c.in_progress, 'In progress', { stage: 'reviewing|interested|preparing_bid' })}
       </div>
+      {av ? (
+        <button type="button" className="mt-3 w-full flex items-center gap-2 text-left min-h-[44px] tile-link text-[13.5px]" onClick={() => go('tenders', null, { src: 'av' })}>
+          <Icon name="plane" size={15} />
+          <span className="flex-1 text-glass-primary">Aviation auctions: <b>{av.live ?? 0}</b> live · <b>{av.new_today ?? 0}</b> new today · <b style={{ color: av.closing_7 ? '#C62828' : undefined }}>{av.closing_7 ?? 0}</b> closing in 7 days</span>
+          <Icon name="chevronRight" size={15} />
+        </button>
+      ) : null}
     </section>
   );
 }
