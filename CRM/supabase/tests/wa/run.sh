@@ -10,7 +10,8 @@ M=../../../backend/migrations
 for f in ../amazon/00_supabase_stub.sql 01_wa_stub.sql $M/150_whatsapp.sql $M/150_whatsapp.sql \
          $M/166_wa_connect.sql $M/166_wa_connect.sql $M/167_wa_templates_v2.sql $M/167_wa_templates_v2.sql \
          $M/168_wa_free_first.sql $M/168_wa_free_first.sql \
-         $M/169_wa_profiles.sql $M/169_wa_profiles.sql; do   # each twice: must be re-runnable
+         $M/169_wa_profiles.sql $M/169_wa_profiles.sql \
+         $M/170_wa_go_live.sql $M/170_wa_go_live.sql; do   # each twice: must be re-runnable
   psql -q -X -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "FAILED applying $f"; psql -X -v ON_ERROR_STOP=1 -d $DB -f "$f" 2>&1 | grep -m3 ERROR; exit 1; }
 done
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 10_wa_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL SQL" | sed 's/^.*NOTICE:  //'
@@ -18,6 +19,7 @@ psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 20_wa_connect_tests.sql 2>&1 | grep -
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 30_wa_templates_v2_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL V2" | sed 's/^.*NOTICE:  //'
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 40_wa_free_first_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL FREE" | sed 's/^.*NOTICE:  //'
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 50_wa_profiles_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL PROFILE" | sed 's/^.*NOTICE:  //'
+psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/170_wa_go_live_down.sql >/dev/null 2>&1 || { echo "FAILED 170 down migration"; exit 1; }
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/169_wa_profiles_down.sql >/dev/null 2>&1 || { echo "FAILED 169 down migration"; psql -X -d $DB -f $M/169_wa_profiles_down.sql 2>&1 | grep -m3 ERROR; exit 1; }
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/168_wa_free_first_down.sql >/dev/null 2>&1 || { echo "FAILED 168 down migration"; psql -X -d $DB -f $M/168_wa_free_first_down.sql 2>&1 | grep -m3 ERROR; exit 1; }
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/167_wa_templates_v2_down.sql >/dev/null 2>&1 || { echo "FAILED 167 down migration"; exit 1; }
