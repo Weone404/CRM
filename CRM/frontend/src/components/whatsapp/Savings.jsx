@@ -79,7 +79,7 @@ export default function Savings() {
           <Btn ghost onClick={() => save({ groq_key: f.groq_key, gemini_key: f.gemini_key }, 'Keys saved').then(() => setF((x) => ({ ...x, groq_key: '', gemini_key: '' })))}
             disabled={!f.groq_key && !f.gemini_key}>Save keys</Btn>
         </div>
-        <Knowledge />
+        <p className="text-xs text-glass-secondary">Add the facts the AI may use in each profile's <b>Flow &amp; AI</b> page.</p>
       </Block>
     </section>
   );
@@ -97,12 +97,12 @@ function Block({ title, hint, on, onToggle, children }) {
   );
 }
 
-// What the AI may say. Short, factual notes; one topic each.
-function Knowledge() {
+// What the AI may say for one profile. Short, factual notes; one topic each.
+export function Knowledge({ brand = 'aviation', can = true }) {
   const [d, reload, err] = useLoad(() => rpc('api_wa_knowledge'), []);
   const [edit, setEdit] = useState(null);
-  const items = d?.items || [];
-  const save = () => run(rpc('api_wa_knowledge_save', { p: edit }), 'Saved').then((r) => { if (r) { setEdit(null); reload(); } });
+  const items = (d?.items || []).filter((k) => k.brand === brand);
+  const save = () => run(rpc('api_wa_knowledge_save', { p: { ...edit, brand } }), 'Saved').then((r) => { if (r) { setEdit(null); reload(); } });
   return (
     <More title={`What the AI may say (${items.filter((k) => k.active).length} topics)`} defaultOpen={!items.length}>
       <ErrorBox error={err} onRetry={reload} />
@@ -111,10 +111,10 @@ function Knowledge() {
         {items.map((k) => (
           <li key={k.id} className="rounded-lg p-2 flex items-start gap-2" style={{ background: 'rgba(255,255,255,0.6)', opacity: k.active ? 1 : 0.5 }}>
             <div className="min-w-0 flex-1"><div className="font-semibold text-sm">{k.title}</div><div className="text-xs text-glass-secondary line-clamp-2">{k.content}</div></div>
-            <button type="button" className="text-sm font-semibold" style={{ color: '#007AFF' }} onClick={() => setEdit({ id: k.id, title: k.title, content: k.content, active: k.active })}>Edit</button>
-            <button type="button" aria-label="Delete" className="text-glass-secondary" onClick={async () => {
+            {can && <button type="button" className="text-sm font-semibold" style={{ color: '#007AFF' }} onClick={() => setEdit({ id: k.id, title: k.title, content: k.content, active: k.active })}>Edit</button>}
+            {can && <button type="button" aria-label="Delete" className="text-glass-secondary" onClick={async () => {
               if (await confirmDialog(`Delete "${k.title}"?`, { message: 'The AI stops using it at once.' })) run(rpc('api_wa_knowledge_delete', { p_id: k.id }), 'Deleted').then(reload);
-            }}><Icon name="trash" size={15} /></button>
+            }}><Icon name="trash" size={15} /></button>}
           </li>
         ))}
       </ul>
@@ -127,7 +127,7 @@ function Knowledge() {
           <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.active !== false} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} />In use</label>
           <div className="flex gap-2"><Btn onClick={save} disabled={!edit.title?.trim() || !edit.content?.trim()}>Save topic</Btn><Btn ghost onClick={() => setEdit(null)}>Cancel</Btn></div>
         </div>
-      ) : <Btn ghost className="mt-2" onClick={() => setEdit({ title: '', content: '', active: true })}><Icon name="plus" size={14} />Add topic</Btn>}
+      ) : can && <Btn ghost className="mt-2" onClick={() => setEdit({ title: '', content: '', active: true })}><Icon name="plus" size={14} />Add topic</Btn>}
     </More>
   );
 }

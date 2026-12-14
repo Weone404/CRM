@@ -11,11 +11,12 @@ const SOURCES = [['website', 'Website enquiries', 'weoneaviation.in / .com, pilo
   ['google', 'Google', 'Google Ads and Google enquiries'], ['charter', 'Book My Charter', 'Charter enquiries (Charter welcome)'],
   ['justdial', 'JustDial', 'They enquired on JustDial, not with you directly: off is safer'],
   ['whatsapp_inbound', 'People who write to the number', 'Become a lead in Leads automatically'], ['ctwa', 'Click-to-WhatsApp ads', 'They already wrote first; leave off']];
-const TPL_SLOTS = [['aviation', 'Welcome: We One Aviation'], ['charter', 'Welcome: Book My Charter'], ['justdial', 'Welcome: JustDial'], ['followup_1', 'Follow-up 1'], ['followup_2', 'Follow-up 2'], ['followup_3', 'Follow-up 3']];
+import { purposesOf } from './Templates';
 
 const merge = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b || {})) o[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...(a?.[k] || {}), ...v } : v; return o; };
 
-export default function Settings({ isAdmin, onChange }) {
+export default function Settings({ isAdmin, onChange, brand = 'aviation' }) {
+  const TPL_SLOTS = purposesOf(brand).filter(([k]) => k !== 'other');
   const [server, reload, err] = useLoad(() => rpc('api_wa_settings'), []);
   const [over, setOver] = useState({});               // switches flip on screen at once, before the server answers
   const seq = useRef(0);
@@ -41,10 +42,11 @@ export default function Settings({ isAdmin, onChange }) {
     max_followups: s.max_followups, daily_new_contact_cap: s.daily_new_contact_cap, rates: { ...s.rates } });
   const saveFields = () => save({ ...f, followup_hours: f.followup_hours.split(',').map((x) => Number(x.trim())).filter((x) => x > 0),
     max_followups: Number(f.max_followups), daily_new_contact_cap: Number(f.daily_new_contact_cap) }, 'Settings saved');
-  const approved = (tpls?.templates || []).filter((t) => t.meta_status === 'approved' || t.meta_status === 'pending' || t.meta_status === 'draft');
+  const approved = (tpls?.templates || []).filter((t) => t.brand === brand).filter((t) => t.meta_status === 'approved' || t.meta_status === 'pending' || t.meta_status === 'draft');
 
   return (
     <div className="space-y-4 pb-20">
+      <p className="text-xs text-glass-secondary px-1">The settings below apply to every profile.</p>
       <section className="glass-card p-4 space-y-4">
         <Row title="Live" hint={s.ready_to_go_live || s.enabled ? 'New leads get the welcome automatically.' : 'Finish Setup first.'}>
           <Switch on={s.enabled} disabled={!s.ready_to_go_live && !s.enabled} label="Live" onChange={async (v) => {
@@ -97,7 +99,7 @@ export default function Settings({ isAdmin, onChange }) {
       </section>
 
       <section className="glass-card p-4 space-y-3">
-        <h2 className="font-semibold text-glass-primary">Which template is used</h2>
+        <h2 className="font-semibold text-glass-primary">Which template this profile uses</h2>
         <div className="grid sm:grid-cols-2 gap-3">
           {TPL_SLOTS.map(([k, l]) => (
             <Field key={k} label={l}>

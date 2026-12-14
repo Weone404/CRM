@@ -44,9 +44,7 @@ export default function Inbox({ manage, onChange }) {
                 className="px-3 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap"
                 style={filter === id ? { background: '#007AFF', color: '#fff' } : { background: 'rgba(118,118,128,0.12)', color: '#3C3C43' }}>{label}</button>
             ))}
-            <select className="glass-input py-1 text-[13px] min-w-[120px]" value={brand} onChange={(e) => setParams({ b: e.target.value || undefined })} aria-label="Brand">
-              <option value="">Both brands</option><option value="aviation">We One Aviation</option><option value="charter">Book My Charter</option>
-            </select>
+
           </div>
         </div>
         <ErrorBox error={listErr} onRetry={reloadList} />

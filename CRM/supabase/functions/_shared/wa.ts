@@ -14,7 +14,7 @@
 import { safeEqual, verifySignature } from "./ads_meta.ts";
 export { safeEqual, verifySignature };
 
-export const WA_BUILD = "2026-12-14.wa3";
+export const WA_BUILD = "2026-12-14.wa4";
 
 // deno-lint-ignore no-explicit-any
 export type Json = Record<string, any>;
@@ -517,7 +517,7 @@ export interface Push { title: string; body: string; url: string; tag: string }
 export function pushesFor(events: PushEvent[]): Push[] {
   const one = (e: PushEvent): Push => {
     const who = e.name || "A lead";
-    const url = e.conversation_id ? `/#/whatsapp/inbox?c=${e.conversation_id}` : e.kind.startsWith("number_") ? "/#/whatsapp/accounts" : "/#/whatsapp";
+    const url = e.conversation_id ? `/#/whatsapp/inbox?c=${e.conversation_id}` : "/#/whatsapp";
     const said = e.detail?.text ? ` "${String(e.detail.text).slice(0, 80)}"` : "";
     const t: Record<string, [string, string]> = {
       handoff: [`💬 ${who} wants a counsellor`, `Open the chat and reply.${said}`],
@@ -527,7 +527,7 @@ export function pushesFor(events: PushEvent[]): Push[] {
       inbound_for_person: [`💬 ${who} replied`, said ? said.trim() : "Open the chat to answer."],
       brochure_missing: ["📄 Brochure link missing", "Add it in WhatsApp > Settings so the bot can send it."],
       number_connected: [`✅ WhatsApp ${String(e.detail?.phone ?? "number")} connected`, "Chats from this number now come into the CRM."],
-      number_disconnected: ["⚠️ A WhatsApp number was disconnected", "Replies from the CRM stopped for it. Open WhatsApp > Accounts to reconnect."],
+      number_disconnected: ["⚠️ A WhatsApp number was disconnected", "Replies from the CRM stopped for it. Open WhatsApp, tap the profile and reconnect."],
     };
     const [title, body] = t[e.kind] ?? [`WhatsApp: ${e.kind.replace(/_/g, " ")}`, who];
     return { title: title.slice(0, 90), body: body.slice(0, 180), url, tag: `wa-${e.kind}-${e.conversation_id ?? e.id}` };

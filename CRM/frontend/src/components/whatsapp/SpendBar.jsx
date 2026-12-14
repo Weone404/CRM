@@ -6,8 +6,8 @@ import { rpc, useLoad } from './kit';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
-export default function SpendBar() {
-  const [d] = useLoad(() => rpc('api_wa_spend'), [], { refreshMs: 60000 });
+export default function SpendBar({ brand }) {
+  const [d] = useLoad(() => rpc('api_wa_spend', { p_brand: brand || null }), [brand], { refreshMs: 60000 });
   const [open, setOpen] = useState(false);
   if (!d) return null;
   const pct = Math.min(100, Math.round((d.free_used / Math.max(1, d.free_quota)) * 100));

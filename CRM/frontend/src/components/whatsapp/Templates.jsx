@@ -8,24 +8,29 @@ import { confirmDialog } from '../ui/dialogs';
 import { showToast } from '../../utils/toast';
 import { admin, ago, Btn, Empty, ErrorBox, Field, Pill, rpc, run, Spinner, useLoad } from './kit';
 
-const PURPOSE = [['aviation', 'Welcome: We One Aviation'], ['charter', 'Welcome: Book My Charter'], ['justdial', 'Welcome: JustDial'],
-  ['followup_1', 'Follow-up 1'], ['followup_2', 'Follow-up 2'], ['other', 'Other (send by hand)']];
+// What a template is used for, per profile: "<key>" = welcome, "<key>_followup_N"; We One Aviation keeps its old names.
+export const purposesOf = (brand = 'aviation') => {
+  const pre = brand === 'aviation' ? '' : `${brand}_`;
+  return [[brand, 'Welcome'], ...(brand === 'aviation' ? [['justdial', 'Welcome: JustDial']] : []),
+    [`${pre}followup_1`, 'Follow-up 1 (1 day)'], [`${pre}followup_2`, 'Follow-up 2 (3 days)'], [`${pre}followup_3`, 'Follow-up 3 (7 days)'], ['other', 'Other (send by hand)']];
+};
 const STATE = { approved: ['Approved', 'green'], pending: ['Waiting for Meta', 'orange'], in_appeal: ['In appeal', 'orange'], rejected: ['Rejected', 'red'],
   draft: ['Draft (not sent to Meta)', 'gray'], paused: ['Paused by Meta', 'red'], disabled: ['Disabled by Meta', 'red'] };
 
-export default function Templates({ manage }) {
+export default function Templates({ manage, brand, profileName }) {
   const [data, reload, err] = useLoad(() => rpc('api_wa_templates'), []);
   const [edit, setEdit] = useState(null);
-  const list = data?.templates || [];
+  const PURPOSE = purposesOf(brand);
+  const list = (data?.templates || []).filter((t) => !brand || t.brand === brand);
   const can = manage && data?.can_manage;
   const drafts = list.filter((t) => ['draft', 'rejected'].includes(t.meta_status)).length;
   const submit = async (names) => {
-    const r = await admin('templates_submit', names ? { names } : {});
+    const r = await admin('templates_submit', { ...(names ? { names } : {}), ...(brand ? { brand } : {}) });
     const bad = r.results.filter((x) => x.status === 'REJECTED');
     showToast(bad.length ? `${r.submitted - bad.length} sent, ${bad.length} refused: ${bad[0].reason}` : `${r.submitted} sent to Meta for approval`, bad.length ? 'error' : 'success');
     reload();
   };
-  const sync = async () => { const r = await admin('templates_sync'); showToast(r.detail, 'success'); reload(); };
+  const sync = async () => { const r = await admin('templates_sync', brand ? { brand } : {}); showToast(r.detail, 'success'); reload(); };
 
   return (
     <div className="space-y-4">
@@ -34,15 +39,15 @@ export default function Templates({ manage }) {
         <div className="flex flex-wrap gap-2">
           <Btn ghost onClick={sync} busyText="Checking">Check status with Meta</Btn>
           {can && drafts > 0 && <Btn onClick={() => submit()} busyText="Sending">Submit {drafts} to Meta</Btn>}
-          {can && <Btn ghost onClick={() => setEdit({ name: '', category: 'UTILITY', purpose: 'other', body: '', footer: 'We One Aviation', buttons: [] })}><Icon name="plus" size={15} />Template</Btn>}
+          {can && <Btn ghost onClick={() => setEdit({ name: '', category: 'UTILITY', purpose: 'other', body: '', footer: profileName || 'We One Aviation', buttons: [] })}><Icon name="plus" size={15} />Template</Btn>}
         </div>
       </div>
       <ErrorBox error={err} onRetry={reload} />
       {!data && !err && <div className="glass-card p-8 text-center"><Spinner /></div>}
-      {edit && !edit.id && <TemplateForm t={edit} onDone={() => { setEdit(null); reload(); }} onCancel={() => setEdit(null)} />}
+      {edit && !edit.id && <TemplateForm t={edit} onDone={() => { setEdit(null); reload(); }} onCancel={() => setEdit(null)} purposes={PURPOSE} />}
       {data && !list.length && <div className="glass-card"><Empty icon="form" title="No templates">Add one, or run the database setup again to get the starter set.</Empty></div>}
       <div className="grid md:grid-cols-2 gap-3">
-        {list.map((t) => (edit?.id === t.id ? <div key={t.id} className="md:col-span-2"><TemplateForm t={edit} onDone={() => { setEdit(null); reload(); }} onCancel={() => setEdit(null)} /></div> : (
+        {list.map((t) => (edit?.id === t.id ? <div key={t.id} className="md:col-span-2"><TemplateForm t={edit} onDone={() => { setEdit(null); reload(); }} onCancel={() => setEdit(null)} purposes={PURPOSE} /></div> : (
           <article key={t.id} className="glass-card p-4 flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-mono text-sm font-semibold text-glass-primary break-all">{t.name}</span>
@@ -71,7 +76,8 @@ export default function Templates({ manage }) {
   );
 }
 
-function TemplateForm({ t: init, onDone, onCancel }) {
+function TemplateForm({ t: init, onDone, onCancel, purposes }) {
+  const PURPOSE = purposes;
   const [t, setT] = useState(init);
   const set = (k, v) => setT((x) => ({ ...x, [k]: v }));
   const save = () => run(rpc('api_wa_template_save', { p: { ...t, buttons: (t.buttons || []).filter((b) => b.trim()) } }), 'Template saved').then((r) => { if (r) onDone(); });

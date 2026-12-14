@@ -8,12 +8,12 @@ import { ago, Btn, Empty, ErrorBox, phoneOf, Pill, rpc, run, SOURCE, Spinner, us
 
 const FILTERS = [['all', 'Everyone'], ['opted_in', 'Can message'], ['opted_out', 'Asked to stop'], ['unreachable', 'Not on WhatsApp']];
 
-export default function Contacts() {
+export default function Contacts({ brand }) {
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
   const [dq, setDq] = useState('');
   useEffect(() => { const t = setTimeout(() => setDq(q), 300); return () => clearTimeout(t); }, [q]);
-  const [rows, reload, err, loading] = useLoad(() => rpc('api_wa_contacts', { p_search: dq || null, p_filter: filter, p_limit: 200 }), [dq, filter]);
+  const [rows, reload, err, loading] = useLoad(() => rpc('api_wa_contacts', { p_search: dq || null, p_filter: filter, p_limit: 200, p_brand: brand || null }), [dq, filter, brand]);
 
   const optOut = async (c) => {
     if (!(await confirmDialog(`Stop all WhatsApp messages to ${c.name || phoneOf(c)}?`, { danger: true, confirmText: 'Stop messages' }))) return;

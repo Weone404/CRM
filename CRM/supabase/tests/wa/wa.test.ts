@@ -291,7 +291,7 @@ test("phone contacts and partner removed", () => {
 
 test("number alerts open Accounts", () => {
   const p = pushesFor([{ id: 9, kind: "number_disconnected" }]);
-  assert.equal(p[0].url, "/#/whatsapp/accounts");
+  assert.equal(p[0].url, "/#/whatsapp");
   assert.match(pushesFor([{ id: 8, kind: "number_connected", detail: { phone: "+91 93556 11996" } }])[0].title, /93556 11996 connected/);
 });
 

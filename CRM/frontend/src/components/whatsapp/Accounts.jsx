@@ -126,8 +126,8 @@ function Card({ a, onChange }) {
   );
 }
 
-function Connect({ d, onDone, onCancel }) {
-  const [brand, setBrand] = useState('aviation');
+function Connect({ d, onDone, onCancel, fixedBrand }) {
+  const [brand, setBrand] = useState(fixedBrand || 'aviation');
   const [label, setLabel] = useState('');
   const [phase, setPhase] = useState('form');      // form | meta | saving | done | pin
   const [result, setResult] = useState(null);
@@ -224,7 +224,7 @@ function Connect({ d, onDone, onCancel }) {
 
   return (
     <div className="rounded-2xl p-3 space-y-3" style={{ border: '1px solid rgba(0,122,255,0.3)' }}>
-      <div className="grid sm:grid-cols-2 gap-3">
+      {!fixedBrand && <div className="grid sm:grid-cols-2 gap-3">
         <Field label="Company">
           <select className="glass-input w-full" value={brand} onChange={(e) => setBrand(e.target.value)} disabled={phase !== 'form'}>
             {Object.entries(BRAND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -233,7 +233,7 @@ function Connect({ d, onDone, onCancel }) {
         <Field label="Name in the CRM" hint="Optional">
           <input className="glass-input w-full" value={label} onChange={(e) => setLabel(e.target.value)} placeholder={BRAND[brand]} disabled={phase !== 'form'} />
         </Field>
-      </div>
+      </div>}
       {taken && <div className="text-xs rounded-lg p-2" style={{ background: 'rgba(255,149,0,0.1)', color: '#B25E00' }}>{BRAND[brand]} now uses {taken.display_phone || 'another number'}. Connecting a new one moves {BRAND[brand]}'s chats and templates to it.</div>}
       <ol className="text-xs text-glass-secondary list-decimal pl-4 space-y-0.5">
         <li>Keep the phone with the WhatsApp Business app (latest version) next to you.</li>
@@ -248,7 +248,7 @@ function Connect({ d, onDone, onCancel }) {
           style={{ background: '#25D366' }}>
           <Icon name="chat" size={16} />{phase === 'meta' ? 'Finish in Meta\'s window…' : phase === 'saving' ? 'Setting up…' : 'Connect WhatsApp'}
         </button>
-        <Btn ghost onClick={onCancel} disabled={phase === 'saving'}>Cancel</Btn>
+        {onCancel && <Btn ghost onClick={onCancel} disabled={phase === 'saving'}>Cancel</Btn>}
       </div>
     </div>
   );
@@ -271,5 +271,35 @@ function ConfigBox({ d, onSaved }) {
         </div>
       </div>
     </More>
+  );
+}
+
+// One profile's number: the connect screen when it has none, its card (and Meta sign-in settings) when it has one.
+export function ProfileConnect({ brand, onDone }) {
+  const [d, reload, err] = useLoad(() => rpc('api_wa_accounts'), []);
+  if (err && !d) return <ErrorBox error={err} onRetry={reload} />;
+  if (!d) return null;
+  return (
+    <div className="space-y-3">
+      <Connect d={d} fixedBrand={brand} onDone={() => { reload(); onDone?.(); }} />
+      <ConfigBox d={d} onSaved={reload} />
+    </div>
+  );
+}
+
+export function ProfileNumber({ brand, onChange }) {
+  const [d, reload, err] = useLoad(() => rpc('api_wa_accounts'), [], { refreshMs: 15000 });
+  const [again, setAgain] = useState(false);
+  if (err && !d) return <ErrorBox error={err} onRetry={reload} />;
+  if (!d) return null;
+  const mine = (d.accounts || []).filter((a) => (a.brands || []).includes(brand));
+  const refresh = () => { reload(); onChange?.(); };
+  return (
+    <div className="space-y-2">
+      {mine.map((a) => <Card key={a.id} a={a} onChange={refresh} />)}
+      {again ? <Connect d={d} fixedBrand={brand} onDone={() => { setAgain(false); refresh(); }} onCancel={() => setAgain(false)} />
+        : <Btn ghost onClick={() => setAgain(true)}><Icon name="refresh" size={14} />{mine.length ? 'Connect a different number' : 'Connect WhatsApp'}</Btn>}
+      <ConfigBox d={d} onSaved={reload} />
+    </div>
   );
 }

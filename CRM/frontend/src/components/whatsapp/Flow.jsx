@@ -8,6 +8,7 @@ import Icon from '../icons';
 import { Segmented, Switch } from '../ui/AppleControls';
 import { confirmDialog } from '../ui/dialogs';
 import { admin, Btn, Empty, ErrorBox, Field, More, Pill, rpc, run, Spinner, useLoad } from './kit';
+import { Knowledge } from './Savings';
 
 const KINDS = [['text', 'Text'], ['buttons', 'Buttons (up to 3)'], ['list', 'List (up to 10)'], ['document', 'Brochure PDF']];
 const ACTIONS = [['goto', 'Go to step'], ['handoff', 'Hand to a person'], ['book_counselling', 'Book free counselling'],
@@ -15,8 +16,9 @@ const ACTIONS = [['goto', 'Go to step'], ['handoff', 'Hand to a person'], ['book
 const MATCH = [['button', 'Button tapped'], ['exact', 'Exactly'], ['contains', 'Contains'], ['synonym', 'Similar word']];
 const actionLabel = (a) => (ACTIONS.find((x) => x[0] === a) || [a, a])[1];
 
-export default function Flow({ manage }) {
-  const [brand, setBrand] = useState('aviation');
+export default function Flow({ manage, brand: fixed }) {
+  const [own, setBrand] = useState('aviation');
+  const brand = fixed || own;
   const [flow, reload, err] = useLoad(() => rpc('api_wa_flow', { p_brand: brand }), [brand]);
   const [editing, setEditing] = useState(null);
   const steps = flow?.steps || [];
@@ -25,8 +27,8 @@ export default function Flow({ manage }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="w-full sm:w-80"><Segmented label="Brand" value={brand} onChange={(b) => { setBrand(b); setEditing(null); }}
-          options={[{ value: 'aviation', label: 'We One Aviation' }, { value: 'charter', label: 'Book My Charter' }]} /></div>
+        {!fixed && <div className="w-full sm:w-80"><Segmented label="Brand" value={brand} onChange={(b) => { setBrand(b); setEditing(null); }}
+          options={[{ value: 'aviation', label: 'We One Aviation' }, { value: 'charter', label: 'Book My Charter' }]} /></div>}
         <span className="text-sm text-glass-secondary">Use <code>{'{{name}}'}</code>, <code>{'{{counsellor_phone}}'}</code> and <code>{'{{brand}}'}</code> in any message.</span>
       </div>
       <ErrorBox error={err} onRetry={reload} />
@@ -51,6 +53,11 @@ export default function Flow({ manage }) {
               </ol>
             </section>
             <Rules rules={rules} steps={steps} brand={brand} can={can} reload={reload} />
+            <section className="glass-card p-4 space-y-2">
+              <h2 className="text-lg font-semibold text-glass-primary">AI answers</h2>
+              <p className="text-sm text-glass-secondary">When the steps and words above do not match, AI answers only from these facts (switch on in Settings &gt; Save money).</p>
+              <Knowledge brand={brand} can={can} />
+            </section>
           </div>
           <TryIt brand={brand} steps={steps} />
         </div>

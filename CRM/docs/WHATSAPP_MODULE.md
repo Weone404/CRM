@@ -114,11 +114,22 @@ call-me rule. Book My Charter keeps its own templates until its number is connec
   Meta's 2026 terms ban general-purpose AI assistants, not a business answering its own customers.
 - Bot replies are merged into one message where possible (each delivered message counts).
 
+## Profiles (migration 169)
+
+WhatsApp opens on profile cards (We One Aviation, Book My Charter, + Add profile). A profile without a number shows only
+Connect WhatsApp; a connected one shows a checklist until ready (payment method, templates approved, go live), then its
+own Inbox, Contacts, Flow & AI (steps, rules, AI facts), Templates, Insights and Settings (profile, number, payment, the
+shared switches, Advanced: the old Setup checks). The profile key is the old brand value (`wa_profile.key`); new
+profiles get a starter flow, 4 utility templates (drafts) and button routes. Payment: Tech Providers have no credit line,
+so each business adds its card in Meta (link per account); state = ok / needed (error 131042) / added (confirmed).
+Live, test mode, pause and Save money apply to every profile. Leads from forms are routed to We One Aviation or Book My
+Charter by their segment; other profiles get their chats from people who write to their number.
+
 ## Tests
 
 ```
 cd CRM/supabase/tests/wa
-PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 + 36 + 4 + 20 SQL checks incl. the down migrations
+PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 + 36 + 4 + 20 + 17 SQL checks incl. the down migrations
 node --experimental-strip-types --test wa.test.ts                 # 37 engine / Meta / webhook checks
 node ../../../tools/wa-gateway/test.mjs                           # 8 gateway checks
 # UI: phone 390 / tablet 820 / laptop 1440 in headless Chromium (79 checks, screenshots in /tmp/wa_ui_*.png)

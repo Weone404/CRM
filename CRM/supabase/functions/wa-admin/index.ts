@@ -115,15 +115,25 @@ async function runCheck(step: string, s: Secrets, setup: Json): Promise<Check> {
   return { ok: false, detail: "Unknown step" };
 }
 
-const brandOf = (x: unknown) => x === "charter" ? "charter" : x === "aviation" ? "aviation" : null;
+// A profile key (migration 169: any number of profiles; the database checks that it exists).
+const brandOf = (x: unknown) => typeof x === "string" && /^[a-z][a-z0-9_]{1,30}$/.test(x) ? x : null;
+
+// Each profile's templates go to (and are read from) the WhatsApp account of that profile's number.
+// All profiles on one account: one call for everything, as before.
+async function templateGroups(brand: string | null): Promise<[Secrets, string | null][]> {
+  if (brand) return [[await secrets(true, brand), brand]];
+  const keys = await rpc("svc_wa_profile_keys") as string[];
+  const all: [Secrets, string][] = [];
+  for (const k of keys) all.push([await secrets(true, k), k]);
+  const wabas = new Set(all.map(([s]) => s.waba_id).filter(Boolean));
+  return wabas.size <= 1 ? [[await secrets(true), null]] : all.filter(([s]) => s.waba_id);
+}
 
 // Templates live in one WhatsApp account. One account for both brands: as before. Separate accounts: each brand's own.
 async function syncAll(brand: string | null): Promise<{ ok: boolean; detail: string; count?: number }> {
-  if (brand) return syncTemplates(await secrets(true, brand), brand);
-  const a = await secrets(true, "aviation"), c = await secrets(true, "charter");
-  if (!c.waba_id || c.waba_id === a.waba_id) return syncTemplates(await secrets(true), null);
-  const r1 = await syncTemplates(a, "aviation"), r2 = await syncTemplates(c, "charter");
-  return { ok: r1.ok && r2.ok, detail: [r1.detail, r2.detail].join(" "), count: (r1.count ?? 0) + (r2.count ?? 0) };
+  const res = [];
+  for (const [sec, br] of await templateGroups(brand)) res.push(await syncTemplates(sec, br));
+  return { ok: res.every((r) => r.ok), detail: res.map((r) => r.detail).join(" "), count: res.reduce((n, r) => n + (r.count ?? 0), 0) };
 }
 
 async function submitTemplates(s: Secrets, list: Json[], brand: string | null, names: Set<string>): Promise<Json[]> {
@@ -202,12 +212,7 @@ Deno.serve(async (req) => {
         const list = (await asUser(req, "api_wa_templates") as Json).templates as Json[];
         const want = new Set<string>(Array.isArray(b.names) ? b.names : []);
         const results: Json[] = [];
-        const brand = brandOf(b.brand);
-        const a = await secrets(true, "aviation"), c = await secrets(true, "charter");
-        // each brand's templates go to the account of that brand's number
-        const groups: [Secrets, string | null][] = brand ? [[brand === "charter" ? c : a, brand]]
-          : !c.waba_id || c.waba_id === a.waba_id ? [[await secrets(true), null]] : [[a, "aviation"], [c, "charter"]];
-        for (const [s, br] of groups) {
+        for (const [s, br] of await templateGroups(brandOf(b.brand))) {
           if (!s.token || !s.waba_id) throw new HttpError(422, "Save the token and the WhatsApp Business Account ID first");
           results.push(...await submitTemplates(s, list, br, want));
         }
@@ -225,7 +230,7 @@ Deno.serve(async (req) => {
         return json(req, 200, { queued: id, ...r });
       }
       case "test_welcome": {
-        const id = await asUser(req, "api_wa_test_welcome", { p_phone: b.phone, p_brand: b.brand === "charter" ? "charter" : "aviation" }) as number;
+        const id = await asUser(req, "api_wa_test_welcome", { p_phone: b.phone, p_brand: brandOf(b.brand) ?? "aviation" }) as number;
         const r = await sendQueue([id], 1);
         if (r.failed) {
           const t = await rpc("svc_wa_queue_error", { p_id: id }) as string | null;
@@ -234,7 +239,7 @@ Deno.serve(async (req) => {
         return json(req, 200, { queued: id, ...r });
       }
       case "simulate": {
-        const flow = await asUser(req, "api_wa_flow", { p_brand: b.brand === "charter" ? "charter" : "aviation" }) as Json;
+        const flow = await asUser(req, "api_wa_flow", { p_brand: brandOf(b.brand) ?? "aviation" }) as Json;
         const ctx: Ctx = { conversation: { status: "bot", current_step: b.step ?? null, miss_count: Number(b.miss ?? 0) },
           contact: { opted_out: !!b.opted_out }, steps: flow.steps, rules: flow.rules, vars: flow.vars, brochure: flow.brochure, bot_on: true };
         const d = decide(ctx, { wamid: "sim", from: "0", kind: b.button ? "button" : "text", text: b.text ?? undefined, button_title: b.button ?? undefined });

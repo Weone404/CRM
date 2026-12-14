@@ -32,7 +32,7 @@ UPDATE public.wa_template SET meta_status = 'approved', meta_id = 'old', waba_id
 SELECT pg_temp.fails($$SELECT public.svc_wa_connect_save('{"phone_number_id": "111", "waba_id": "222", "brand": "aviation", "token": "x"}')$$,
   '%usable token%', 'C03 a missing token is refused');
 SELECT pg_temp.fails($$SELECT public.svc_wa_connect_save('{"phone_number_id": "111", "waba_id": "222", "brand": "legal", "token": "EAAGaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')$$,
-  '%Unknown brand%', 'C04 only known brands');
+  '%Unknown%', 'C04 only known brands');
 SELECT public.svc_wa_connect_save('{"phone_number_id": "777000111222", "waba_id": "555000", "business_id": "1722991358197835",
   "brand": "aviation", "token": "EAAGnewtokennewtokennewtoken1234", "is_coexistence": true, "display_phone": "+91 93556 11996",
   "verified_name": "We One Aviation", "label": "We One Aviation", "app_id": "1123039117374061"}');

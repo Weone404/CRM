@@ -21,6 +21,8 @@ export async function admin(action, body = {}) {
 export const SOURCE = { website: 'Website', meta_form: 'Meta form', google: 'Google', charter: 'Book My Charter', justdial: 'JustDial',
   whatsapp_inbound: 'Wrote to us', phone_app: 'Phone app', ctwa: 'WhatsApp ad', test: 'Test', other: 'Other', messaged_us: 'Wrote to us' };
 export const BRAND = { aviation: 'We One Aviation', charter: 'Book My Charter' };
+// Profiles (migration 169): names for every profile key, filled when WhatsApp loads them.
+export function setBrands(list) { for (const p of list || []) BRAND[p.key] = p.name; }
 
 export function ago(iso) {
   if (!iso) return '';
