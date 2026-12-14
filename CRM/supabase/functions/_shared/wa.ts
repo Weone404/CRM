@@ -14,7 +14,7 @@
 import { safeEqual, verifySignature } from "./ads_meta.ts";
 export { safeEqual, verifySignature };
 
-export const WA_BUILD = "2026-12-14.wa4";
+export const WA_BUILD = "2026-12-14.wa5";
 
 // deno-lint-ignore no-explicit-any
 export type Json = Record<string, any>;

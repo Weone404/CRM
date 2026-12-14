@@ -15,6 +15,9 @@
 //                                           the app, registers the number if it is not on the WhatsApp Business app, saves it
 //                                           as the brand's number, asks for the phone's contacts + history, submits templates
 //   {action: "sync_now"}                    ask Meta now for any contacts / history copy still due
+//   {action: "own_numbers"}                 numbers in your own Meta business that the system user can use (Meta's
+//                                           Connect window refuses numbers in the portfolio that owns the app)
+//   {action: "connect_own", brand, waba_id, phone_number_id}   use one of them for a profile, without the window
 // brand on checks / subscribe / register / templates_*: that brand's number (default: the default number).
 // The access token never leaves this function; answers never include it.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -167,6 +170,32 @@ async function syncTemplates(s: Secrets, brand: string | null = null): Promise<{
   return { ok: true, detail: `${n} templates updated from Meta.`, count: n };
 }
 
+// Numbers in WhatsApp accounts the shared system-user token can manage (its granular scopes list the account ids).
+async function ownNumbers(): Promise<Json[]> {
+  const s = await secrets(true);
+  if (!s.token || !s.app_id || !s.app_secret) throw new HttpError(422, "Save the App ID, App Secret and system user token in Settings > Advanced first");
+  const dbg = await graph(fetchFn, s.version, `${s.app_id}|${s.app_secret}`, `debug_token?input_token=${encodeURIComponent(s.token)}`);
+  if (!dbg.ok) throw new HttpError(422, `Meta could not read the system user token: ${dbg.message}`);
+  const ids = new Set<string>();
+  for (const g of (dbg.data?.data?.granular_scopes ?? []) as Json[]) {
+    if (String(g.scope).startsWith("whatsapp_business")) for (const t of g.target_ids ?? []) ids.add(String(t));
+  }
+  const out: Json[] = [];
+  for (const waba of ids) {
+    const w = await graph(fetchFn, s.version, s.token, `${waba}?fields=name`);
+    const r = await graph(fetchFn, s.version, s.token,
+      `${waba}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status,platform_type,code_verification_status`);
+    if (!r.ok) continue;
+    for (const n of (r.data?.data ?? []) as Json[]) {
+      const biz = await graph(fetchFn, s.version, s.token, `${n.id}?fields=is_on_biz_app`).catch(() => null);
+      out.push({ waba_id: waba, waba_name: w.ok ? w.data?.name ?? null : null, phone_number_id: String(n.id),
+        display_phone: n.display_phone_number ?? null, verified_name: n.verified_name ?? null, quality: n.quality_rating ?? null,
+        status: n.status ?? null, platform: n.platform_type ?? null, on_phone_app: biz?.ok ? biz.data?.is_on_biz_app === true : null });
+    }
+  }
+  return out;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   if (req.method === "GET") return json(req, 200, { build: WA_BUILD });
@@ -312,6 +341,49 @@ Deno.serve(async (req) => {
         await rpc("svc_wa_number_update", { p_pid: pid, p: { steps: Object.fromEntries(steps.map((x) => [x.key, x.ok])) } });
         return json(req, 200, { ok: steps.every((x) => x.ok || x.key === "sync"), need_pin: needPin, steps,
           number: { display_phone: n.display_phone_number ?? null, verified_name: n.verified_name ?? null, coexistence: coex } });
+      }
+      case "own_numbers": {
+        await needManage(req);
+        return json(req, 200, { numbers: await ownNumbers() });
+      }
+      case "connect_own": {
+        await needManage(req);
+        const me = await asUser(req, "api_wa_accounts") as Json;
+        const brand = brandOf(b.brand);
+        if (!brand) throw new HttpError(422, "Choose the profile first");
+        const pick = (await ownNumbers()).find((n) => n.phone_number_id === String(b.phone_number_id ?? "") && n.waba_id === String(b.waba_id ?? ""));
+        if (!pick) throw new HttpError(422, "That number is not in a WhatsApp account the CRM system user can manage. In Meta Business Settings > System users > CRM WApp > Assign assets, tick its WhatsApp account (Full control).");
+        const base = await secrets(true);
+        const steps: Json[] = [];
+        const step = (key: string, ok: boolean, detail: string) => { steps.push({ key, ok, detail }); return ok; };
+        // A number that is only in the phone app is not on the Cloud API yet: registering it here would take it off the app.
+        if (pick.status !== "CONNECTED") {
+          step("number", false, `${pick.display_phone} is not on the WhatsApp Cloud API yet (status ${pick.status ?? "unknown"}). Connecting it directly would move it off the WhatsApp Business app, so the CRM stopped. Nothing was changed.`);
+          return json(req, 200, { ok: false, steps });
+        }
+        step("number", true, `${pick.display_phone} · ${pick.verified_name ?? ""}${pick.on_phone_app ? " · stays on the WhatsApp Business app" : ""}`);
+        const sub = await graph(fetchFn, base.version, base.token ?? "", `${pick.waba_id}/subscribed_apps`, "POST");
+        step("subscribed", sub.ok, sub.ok ? "Messages from this number now come to the CRM." : `Subscribe failed: ${sub.message}`);
+        await rpc("svc_wa_connect_save", { p: { phone_number_id: pick.phone_number_id, waba_id: pick.waba_id, brand, token: base.token,
+          app_id: base.app_id, is_coexistence: pick.on_phone_app === true, display_phone: pick.display_phone, verified_name: pick.verified_name,
+          quality_rating: pick.quality, status: pick.status, by: me?.me ?? null } });
+        forgetSecrets();
+        step("registered", true, "Already on the Cloud API.");
+        // Meta allows the phone's contacts / history copy only in the first 24 hours of a coexistence onboarding; an older one is simply skipped.
+        if (pick.on_phone_app) {
+          const k = await syncDue().catch(() => 0);
+          if (!k) await rpc("svc_wa_number_update", { p_pid: pick.phone_number_id, p: { connect_state: "connected", sync_error: "" } });
+          step("sync", true, k ? "Asked the phone for its contacts and chat history." : "Chat history copy is not available for this number (Meta allows it only right after first connecting the app). New chats come in from now.");
+        }
+        const s2 = await secrets(true, brand);
+        const list = (await asUser(req, "api_wa_templates") as Json).templates as Json[];
+        const sent = await submitTemplates(s2, list, brand, new Set()).catch((e) => { step("templates", false, String(e)); return null; });
+        if (sent) {
+          await syncTemplates(s2, brand).catch(() => null);
+          const bad = sent.filter((x) => x.status === "REJECTED");
+          step("templates", !bad.length, sent.length ? `${sent.length - bad.length} template(s) sent to Meta for this account${bad.length ? `; ${bad.length} refused: ${bad[0].rejected_reason}` : ""}.` : "Templates already in this account.");
+        }
+        return json(req, 200, { ok: steps.every((x) => x.ok), steps, number: { display_phone: pick.display_phone, coexistence: pick.on_phone_app === true } });
       }
       case "sync_now": {
         await needManage(req);

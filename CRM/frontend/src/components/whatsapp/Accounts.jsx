@@ -282,8 +282,47 @@ export function ProfileConnect({ brand, onDone }) {
   return (
     <div className="space-y-3">
       <Connect d={d} fixedBrand={brand} onDone={() => { reload(); onDone?.(); }} />
+      <OwnNumbers brand={brand} onDone={() => { reload(); onDone?.(); }} />
       <ConfigBox d={d} onSaved={reload} />
     </div>
+  );
+}
+
+// Numbers in your own Meta business (the portfolio that owns the app): Meta's Connect window refuses these, so the CRM
+// connects them directly with the system user token, only when they are already on the Cloud API.
+function OwnNumbers({ brand, onDone }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+  const load = () => { setError(''); return admin('own_numbers').then((r) => setList(r.numbers || []), (e) => setError(e.message)); };
+  const use = (n) => admin('connect_own', { brand, waba_id: n.waba_id, phone_number_id: n.phone_number_id }).then((r) => { setResult(r); if (r.ok) onDone?.(); }, (e) => setError(e.message));
+  return (
+    <More title="Number is in your own Meta business? Use it directly">
+      <div className="space-y-2 text-sm">
+        <p className="text-xs text-glass-secondary">Meta's window refuses numbers in the business that owns this app ("Go back and enter a different phone number"). Pick it here instead.
+          If it is missing: Meta Business Settings &gt; System users &gt; CRM WApp &gt; Assign assets &gt; WhatsApp accounts &gt; tick it (Full control).</p>
+        <ErrorBox error={error} />
+        {!list && <Btn ghost onClick={load} busyText="Asking Meta">Show my numbers</Btn>}
+        {list && !list.length && <div className="text-glass-secondary">No numbers found for the CRM system user.</div>}
+        {list && list.map((n) => (
+          <div key={n.phone_number_id} className="rounded-xl p-2.5 flex flex-wrap items-center gap-2" style={{ background: 'rgba(118,118,128,0.07)' }}>
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">{n.display_phone} · {n.verified_name || ''}</div>
+              <div className="text-xs text-glass-secondary">{n.waba_name || n.waba_id} · {n.status === 'CONNECTED' ? 'On the Cloud API' : `Not on the Cloud API (${n.status || '?'})`}{n.on_phone_app ? ' · also in the phone app' : ''}</div>
+            </div>
+            {n.status === 'CONNECTED' ? <Btn onClick={() => use(n)} busyText="Connecting">Use this number</Btn>
+              : <Pill tone="gray" title="Connecting it here would take it off the WhatsApp Business app">Phone app only</Pill>}
+          </div>
+        ))}
+        {result && (
+          <ul className="space-y-1">
+            {(result.steps || []).map((x) => (
+              <li key={x.key} className="flex items-start gap-2"><span style={{ color: x.ok ? '#34C759' : '#FF9500' }}><Icon name={x.ok ? 'checkCircle' : 'alert'} size={15} /></span><span>{x.detail}</span></li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </More>
   );
 }
 
