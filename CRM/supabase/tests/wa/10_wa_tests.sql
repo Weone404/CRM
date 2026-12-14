@@ -112,7 +112,7 @@ SET ROLE service_role;
 CREATE TEMP TABLE c1 AS SELECT public.svc_wa_claim() AS j;
 SELECT pg_temp.ok(jsonb_array_length((SELECT j FROM c1)) = 2, 'W31 claim returns the two test-number welcomes');
 SELECT pg_temp.ok((SELECT state FROM public.wa_queue q WHERE q.conversation_id = pg_temp.conv('9888888888')) = 'skipped', 'W32 test mode skips other numbers');
-SELECT pg_temp.ok((SELECT bool_and(x -> 'template' ->> 'name' IN ('weone_welcome', 'bmc_welcome')) FROM c1, jsonb_array_elements(j) x), 'W33 claim resolves the template');
+SELECT pg_temp.ok((SELECT bool_and(x -> 'template' ->> 'name' IN ('weone_welcome', 'weone_welcome_v2', 'bmc_welcome')) FROM c1, jsonb_array_elements(j) x), 'W33 claim resolves the template');
 SELECT pg_temp.ok((SELECT x -> 'vars' ->> 'name' FROM c1, jsonb_array_elements(j) x WHERE x ->> 'to' = '919822222222') = 'Riya', 'W34 first name for {{1}}');
 SELECT pg_temp.ok(jsonb_array_length(public.svc_wa_claim()) = 0, 'W35 nothing is claimed twice');
 SELECT public.svc_wa_result((SELECT (x ->> 'id')::bigint FROM c1, jsonb_array_elements(j) x WHERE x ->> 'to' = '919822222222'),

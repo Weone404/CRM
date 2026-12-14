@@ -8,11 +8,13 @@ psql -q -c "CREATE DATABASE $DB" >/dev/null
 if [ "${KEEP:-}" = 1 ]; then echo "database: $DB"; else trap 'psql -q -c "DROP DATABASE IF EXISTS $DB" >/dev/null' EXIT; fi
 M=../../../backend/migrations
 for f in ../amazon/00_supabase_stub.sql 01_wa_stub.sql $M/150_whatsapp.sql $M/150_whatsapp.sql \
-         $M/166_wa_connect.sql $M/166_wa_connect.sql; do   # 150 and 166 twice: must be re-runnable
+         $M/166_wa_connect.sql $M/166_wa_connect.sql $M/167_wa_templates_v2.sql $M/167_wa_templates_v2.sql; do   # each twice: must be re-runnable
   psql -q -X -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "FAILED applying $f"; psql -X -v ON_ERROR_STOP=1 -d $DB -f "$f" 2>&1 | grep -m3 ERROR; exit 1; }
 done
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 10_wa_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL SQL" | sed 's/^.*NOTICE:  //'
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 20_wa_connect_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL CONNECT" | sed 's/^.*NOTICE:  //'
+psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 30_wa_templates_v2_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL V2" | sed 's/^.*NOTICE:  //'
+psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/167_wa_templates_v2_down.sql >/dev/null 2>&1 || { echo "FAILED 167 down migration"; exit 1; }
 # 166's down migration brings back the 150 versions of the functions it replaced; then 150's removes everything.
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/166_wa_connect_down.sql >/dev/null 2>&1 || { echo "FAILED 166 down migration"; psql -X -v ON_ERROR_STOP=1 -d $DB -f $M/166_wa_connect_down.sql 2>&1 | grep -m3 ERROR; exit 1; }
 psql -X -q -t -d $DB -c "SELECT CASE WHEN to_regprocedure('public.svc_wa_secrets()') IS NOT NULL AND to_regprocedure('public.svc_wa_connect_save(jsonb)') IS NULL

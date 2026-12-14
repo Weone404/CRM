@@ -92,12 +92,20 @@ window on the phone (scan the QR in the WhatsApp Business app, accept history sh
   linked WhatsApp Web/desktop devices are logged out once at onboarding. Flying Star and Legal Group need new companies
   (Phase 2: the brand list is aviation and charter today).
 
+## Templates v2 (migration 167, We One Aviation)
+
+Utility wording for the welcome, JustDial and 3 follow-ups (1, 3 and 7 days after the welcome; only to people who never
+replied). `{{1}}` = first name, `{{2}}` = enquiry Ref (`WOA-` + first 6 characters of the chat id, `enquiryRef` in wa.ts).
+Enquiries are never closed: after the 3rd follow-up the bot stops and the lead stays open. New buttons: "Chat here" /
+"Continue here" restart the welcome step, "I have a question" hands the chat to a person, "Call me" uses the existing
+call-me rule. Book My Charter keeps its own templates until its number is connected.
+
 ## Tests
 
 ```
 cd CRM/supabase/tests/wa
-PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 + 36 SQL checks incl. both down migrations
-node --experimental-strip-types --test wa.test.ts                 # 32 engine / Meta / webhook checks
+PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 + 36 + 4 SQL checks incl. the down migrations
+node --experimental-strip-types --test wa.test.ts                 # 34 engine / Meta / webhook checks
 node ../../../tools/wa-gateway/test.mjs                           # 8 gateway checks
 # UI: phone 390 / tablet 820 / laptop 1440 in headless Chromium (79 checks, screenshots in /tmp/wa_ui_*.png)
 PGHOST=... PGPORT=... PGUSER=postgres PG_MODULE_DIR=<node_modules with pg> PLAYWRIGHT_DIR=<node_modules with playwright> ./ui/run_ui.sh

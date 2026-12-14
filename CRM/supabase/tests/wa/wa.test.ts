@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
-  buildMessage, classify, decide, describe, fill, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
+  buildMessage, classify, decide, describe, enquiryRef, fill, placeholders, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
   templatePayload, verifySignature, type Ctx, type Inbound, type Rule, type Step,
 } from "../../functions/_shared/wa.ts";
 
@@ -293,4 +293,36 @@ test("number alerts open Accounts", () => {
   const p = pushesFor([{ id: 9, kind: "number_disconnected" }]);
   assert.equal(p[0].url, "/#/whatsapp/accounts");
   assert.match(pushesFor([{ id: 8, kind: "number_connected", detail: { phone: "+91 93556 11996" } }])[0].title, /93556 11996 connected/);
+});
+
+// ------------------------------------------------------------------ templates v2 (migration 167)
+const V2_RULES: Rule[] = [...RULES,
+  { step_key: null, match_type: "button", patterns: ["chat here", "continue here"], priority: 35, action: "goto", goto_key: "welcome" },
+  { step_key: null, match_type: "button", patterns: ["i have a question"], priority: 35, action: "handoff", reply_text: "Of course. Please type your question here." }];
+
+test("v2: name and enquiry Ref fill {{1}} and {{2}}", () => {
+  const ref = enquiryRef("4f2k9a00-1111-2222-3333-444455556666", "aviation");
+  assert.equal(ref, "WOA-4F29A0");                                     // only hex characters are kept
+  assert.equal(enquiryRef("a1b2c3d4-0000", "aviation"), "WOA-A1B2C3");
+  assert.equal(enquiryRef("a1b2c3d4-0000", "charter"), "BMC-A1B2C3");
+  assert.equal(enquiryRef(null), "");
+  const tpl = { name: "weone_followup_a", language: "en", body: "Hi {{1}}, your enquiry (Ref {{2}}) is still open.", status: "approved" };
+  assert.equal(placeholders(tpl.body), 2);
+  const m = buildMessage("919822222222", { type: "template", purpose: "followup_1" } as never, tpl, { name: "Riya", ref: "WOA-A1B2C3" });
+  assert.deepEqual(m.template.components[0].parameters.map((p: { text: string }) => p.text), ["Riya", "WOA-A1B2C3"]);
+  assert.equal(describe({ type: "template", purpose: "followup_1" } as never, tpl, { name: "Riya", ref: "WOA-A1B2C3" }).body,
+    "Hi Riya, your enquiry (Ref WOA-A1B2C3) is still open.");
+  const welcome = buildMessage("1", { type: "template", purpose: "aviation" } as never, { name: "w", body: "Hi {{1}}, thanks." }, { name: "Riya", ref: "X" });
+  assert.equal(welcome.template.components[0].parameters.length, 1);   // one placeholder, one parameter
+  const p = templatePayload({ name: "weone_followup_a", body: tpl.body, category: "UTILITY", buttons: ["Continue here", "Call me"] });
+  assert.deepEqual(p.components[0].example, { body_text: [["Rahul", "WOA-4F2K9A"]] });
+});
+
+test("v2: new buttons route correctly", () => {
+  const c = ctx({}, { rules: V2_RULES });
+  assert.equal(decide(c, tap("I'm a student")).patch.current_step, "pcm");
+  assert.equal(decide(c, tap("Chat here")).patch.current_step, "welcome");
+  assert.equal(decide(c, tap("Continue here")).patch.current_step, "welcome");
+  assert.equal(decide(c, tap("I have a question")).patch.status, "human");
+  assert.equal(decide(c, tap("Call me")).patch.status, "human");
 });

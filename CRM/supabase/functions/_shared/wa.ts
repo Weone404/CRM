@@ -384,17 +384,30 @@ export function buildMessage(to: string, item: OutItem, tpl?: Tpl | null, vars: 
     case "document": return { ...base, type: "document", document: { link: item.link, filename: item.filename, ...(item.caption ? { caption: item.caption.slice(0, 1024) } : {}) } };
     case "template": {
       if (!tpl?.name) throw new Error("Template not found");
-      const needsName = /\{\{\s*1\s*\}\}/.test(tpl.body ?? "");
+      // {{1}} = first name, {{2}} = enquiry reference (Meta needs one parameter per placeholder, in order)
+      const n = placeholders(tpl.body ?? "");
+      const values = [(vars.name || "there").slice(0, 60), (vars.ref || "-").slice(0, 30)].slice(0, n);
       return { ...base, type: "template", template: { name: tpl.name, language: { code: tpl.language || "en" },
-        ...(needsName ? { components: [{ type: "body", parameters: [{ type: "text", text: (vars.name || "there").slice(0, 60) }] }] } : {}) } };
+        ...(n ? { components: [{ type: "body", parameters: values.map((text) => ({ type: "text", text })) }] } : {}) } };
     }
   }
+}
+
+// How many numbered placeholders ({{1}}, {{2}}) a template body uses: the highest one.
+export function placeholders(body: string): number {
+  return Math.min(2, Math.max(0, ...[...String(body).matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1]))));
+}
+// The enquiry reference shown to the student: brand prefix + the first 6 characters of the chat id (stable, never reused).
+export function enquiryRef(conversationId: string | null | undefined, brand?: string | null): string {
+  const id = String(conversationId ?? "").replace(/[^0-9a-f]/gi, "").slice(0, 6).toUpperCase();
+  return id ? `${brand === "charter" ? "BMC" : "WOA"}-${id}` : "";
 }
 
 // What the chat shows for a sent message.
 export function describe(item: OutItem, tpl?: Tpl | null, vars: Record<string, string> = {}): { kind: string; body: string; payload: Json; template_name?: string } {
   switch (item.type) {
-    case "template": return { kind: "template", body: String(tpl?.body ?? "").replace(/\{\{\s*1\s*\}\}/g, vars.name || "there"), payload: {}, template_name: tpl?.name };
+    case "template": return { kind: "template", body: String(tpl?.body ?? "").replace(/\{\{\s*1\s*\}\}/g, vars.name || "there")
+      .replace(/\{\{\s*2\s*\}\}/g, vars.ref || "-"), payload: vars.ref ? { ref: vars.ref } : {}, template_name: tpl?.name };
     case "buttons": return { kind: "buttons", body: item.body, payload: { buttons: item.buttons.map((b) => b.title) } };
     case "list": return { kind: "list", body: item.body, payload: { buttons: item.rows.map((r) => r.title) } };
     case "document": return { kind: "document", body: item.caption || item.filename, payload: { filename: item.filename, link: item.link } };
@@ -445,7 +458,8 @@ export async function sendMessage(fetchFn: FetchFn, version: string, token: stri
 export function templatePayload(t: { name: string; language?: string; category?: string; body: string; footer?: string | null; buttons?: string[] }): Json {
   const components: Json[] = [];
   const bodyComp: Json = { type: "BODY", text: t.body };
-  if (/\{\{\s*1\s*\}\}/.test(t.body)) bodyComp.example = { body_text: [["Rahul"]] };
+  const n = placeholders(t.body);
+  if (n) bodyComp.example = { body_text: [["Rahul", "WOA-4F2K9A"].slice(0, n)] };
   components.push(bodyComp);
   if (t.footer) components.push({ type: "FOOTER", text: t.footer.slice(0, 60) });
   if (t.buttons?.length) components.push({ type: "BUTTONS", buttons: t.buttons.slice(0, 3).map((b) => ({ type: "QUICK_REPLY", text: b.slice(0, 25) })) });

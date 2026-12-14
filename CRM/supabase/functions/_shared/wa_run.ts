@@ -4,7 +4,7 @@
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 import { admin, rpc } from "./ads_deno.ts";
 import {
-  buildMessage, decide, describe, graph, parseExtra, parseWebhook, pushesFor, sendMessage,
+  buildMessage, decide, describe, enquiryRef, graph, parseExtra, parseWebhook, pushesFor, sendMessage,
   type Ctx, type FetchFn, type Inbound, type Json, type OutItem, type PushEvent, type Tpl,
 } from "./wa.ts";
 
@@ -40,6 +40,7 @@ export async function sendQueue(ids?: number[], limit = 20): Promise<{ sent: num
     const s = await secrets(false, c.brand ? String(c.brand) : null);   // the number of the chat's brand
     const item = c.item as OutItem;
     const tpl = c.template as Tpl | null;
+    c.vars = { ...(c.vars ?? {}), ref: enquiryRef(c.conversation_id ? String(c.conversation_id) : null, c.brand ? String(c.brand) : null) };
     let shown: Json = { kind: item.type, body: (item as { body?: string }).body ?? null };
     try {
       if (!s.token || !s.phone_number_id) throw Object.assign(new Error("WhatsApp is not connected yet (WhatsApp > Setup)"), { noRetry: true });
