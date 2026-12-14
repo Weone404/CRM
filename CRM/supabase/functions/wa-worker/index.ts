@@ -4,11 +4,12 @@
 //   2. follow-ups that are due are queued (only people who never replied);
 //   3. everything due is sent, in batches, until about 45 seconds have passed;
 //   4. phone notifications for chats that need a person;
+//   6. free nudges (migration 168) and email invites;
 //   5. numbers on the WhatsApp Business app: the one-time contacts / history copy, if still due (migration 166).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { cronOk, rpc } from "../_shared/ads_deno.ts";
 import { WA_BUILD } from "../_shared/wa.ts";
-import { logError, processRaw, pushAlerts, sendQueue, syncDue } from "../_shared/wa_run.ts";
+import { invitesDue, logError, nudgesDue, processRaw, pushAlerts, sendQueue, syncDue } from "../_shared/wa_run.ts";
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -25,6 +26,8 @@ Deno.serve(async (req) => {
     }
     out.webhooks_retried = redone;
     out.followups_queued = await rpc("svc_wa_followups_due");
+    out.nudges_queued = await nudgesDue().catch(async (e) => { await logError("nudges", e); return 0; });
+    out.invites_sent = await invitesDue().catch(async (e) => { await logError("invites", e); return 0; });
     let sent = 0, failed = 0;
     for (let i = 0; i < 10 && Date.now() - t0 < 45_000; i++) {
       const r = await sendQueue(undefined, 20);

@@ -3,8 +3,9 @@
 // nothing here can send past Pause all, Test mode, an opt-out, quiet hours, the daily cap or the 24-hour window.
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 import { admin, rpc } from "./ads_deno.ts";
+import { buildMessage as buildMail, smtpSend } from "./mebaa_mail.ts";
 import {
-  buildMessage, decide, describe, enquiryRef, graph, parseExtra, parseWebhook, pushesFor, sendMessage,
+  AI_WHEN, aiAnswer, aiPrompt, buildMessage, decide, describe, enquiryRef, graph, mergeOut, parseExtra, parseWebhook, pushesFor, scrub, sendMessage,
   type Ctx, type FetchFn, type Inbound, type Json, type OutItem, type PushEvent, type Tpl,
 } from "./wa.ts";
 
@@ -68,7 +69,11 @@ export async function processRaw(id: number, body: unknown): Promise<{ messages:
   try {
     const { messages, statuses } = parseWebhook(body);
     const x = parseExtra(body);
-    if (statuses.length) await rpc("svc_wa_status", { p_items: statuses });
+    if (statuses.length) {
+      await rpc("svc_wa_status", { p_items: statuses });
+      const priced = statuses.filter((x) => x.billable !== undefined || x.price_type);
+      if (priced.length) await rpc("svc_wa_pricing", { p_items: priced }).catch((e) => logError("pricing", e));
+    }
     // Phone-app side first, so a chat the business already answered on the phone is not picked up by the bot.
     for (const a of x.accounts) { await rpc("svc_wa_account_event", { p: a }); forgetSecrets(); }
     for (const c of x.contacts) await rpc("svc_wa_contacts_sync", { p: c });
@@ -87,7 +92,16 @@ async function handleInbound(m: Inbound) {
   const ctx = await rpc("svc_wa_inbound", { p: m }) as Json;
   if (!ctx || ctx.duplicate || ctx.skip) return;
   const conv = String(ctx.conversation_id);
-  const d = decide(ctx as unknown as Ctx, m);
+  let d = decide(ctx as unknown as Ctx, m);
+  // Not understood by the flow: an answer from your approved knowledge, if AI replies are on (never for fees: rules catch those first).
+  if (m.kind === "text" && m.text && AI_WHEN.has(String(d.matched)) && ctx.bot_on) {
+    const ai = await aiReply(String(ctx.conversation?.brand ?? "aviation"), m.text).catch((e) => { logError("ai", e); return null; });
+    if (ai) {
+      d = { patch: { miss_count: 0 }, out: [{ type: "text", body: ai.text }], matched: "ai",
+        events: [{ kind: "ai_reply", notify: false, detail: { provider: ai.provider } }] };
+    }
+  }
+  d.out = mergeOut(d.out);
   const ids = await rpc("svc_wa_apply", { p_conv: conv, p_patch: d.patch, p_out: d.out, p_events: d.events, p_ref: m.wamid }) as number[];
   if (ids?.length) await sendQueue(ids, ids.length).catch((e) => logError("reply_send", e, { conversation: conv }));
   if (m.media?.id) await saveMedia(m, conv).catch((e) => logError("media", e, { wamid: m.wamid }));
@@ -109,6 +123,78 @@ async function saveMedia(m: Inbound, conv: string) {
   const up = await admin.storage.from("wa-media").upload(path, bytes, { contentType: type, upsert: true });
   if (up.error) throw new Error(up.error.message);
   await rpc("svc_wa_media_saved", { p_wamid: m.wamid, p_path: path });
+}
+
+// ------------------------------------------------------------------ AI replies (Groq first; Gemini only if you add it)
+type AiCfg = { enabled: boolean; providers: string[]; models: Record<string, string>; keys: Record<string, string | null>;
+  counsellor_phone: string; knowledge: { title: string; content: string }[] };
+let aiCache: { at: number; brand: string; c: AiCfg } | null = null;
+async function aiReply(brand: string, text: string): Promise<{ text: string; provider: string } | null> {
+  if (!aiCache || aiCache.brand !== brand || Date.now() - aiCache.at > 60_000) {
+    aiCache = { at: Date.now(), brand, c: await rpc("svc_wa_ai_config", { p_brand: brand }) as AiCfg };
+  }
+  const c = aiCache.c;
+  if (!c?.enabled || !c.knowledge?.length) return null;
+  const system = aiPrompt(c.knowledge, c.counsellor_phone), user = scrub(text);
+  for (const p of c.providers ?? []) {
+    const key = c.keys?.[p];
+    if (!key) continue;
+    try {
+      const raw = p === "groq" ? await groq(key, c.models?.groq ?? "openai/gpt-oss-120b", system, user)
+        : p === "gemini" ? await gemini(key, c.models?.gemini ?? "gemini-flash-latest", system, user) : null;
+      const a = aiAnswer(raw);
+      if (raw !== null) return a ? { text: a, provider: p } : null;   // the model answered "no answer": a person takes it
+    } catch (e) { await logError(`ai_${p}`, e); }                     // limit hit or down: try the next one
+  }
+  return null;
+}
+const timed = (ms: number) => AbortSignal.timeout(ms);
+async function groq(key: string, model: string, system: string, user: string): Promise<string | null> {
+  const r = await fetch("https://api.groq.com/openai/v1/chat/completions", { method: "POST", signal: timed(9000),
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 300, messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
+  if (!r.ok) throw new Error(`Groq ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  const j = await r.json();
+  return j?.choices?.[0]?.message?.content ?? null;
+}
+async function gemini(key: string, model: string, system: string, user: string): Promise<string | null> {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST", signal: timed(9000), headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 300 } }) });
+  if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  const j = await r.json();
+  return j?.candidates?.[0]?.content?.parts?.map((x: { text?: string }) => x.text ?? "").join("") ?? null;
+}
+
+// ------------------------------------------------------------------ free nudges and email invites (wa-worker)
+export async function nudgesDue(): Promise<number> { return await rpc("svc_wa_nudges_due") as number; }
+
+export async function invitesDue(): Promise<number> {
+  const w = await rpc("svc_wa_invites_due") as { items: { id: number; email: string; name: string }[]; number?: string; chat_text?: string;
+    mailbox?: { host?: string; username?: string; from_name?: string }; password?: string | null };
+  if (!w?.items?.length) return 0;
+  if (!w.number || !w.mailbox?.host || !w.mailbox?.username || !w.password) {
+    await logError("invite", "Invite email is on, but the mailbox or the WhatsApp number is missing (WhatsApp > Settings)");
+    return 0;
+  }
+  const box = { host: w.mailbox.host, username: w.mailbox.username, password: w.password, fromName: w.mailbox.from_name || "We One Aviation" };
+  const link = `https://wa.me/${w.number}?text=${encodeURIComponent(w.chat_text ?? "")}`;
+  let n = 0;
+  for (const it of w.items) {
+    const text = [`Hi ${it.name},`, "",
+      "Thank you for your pilot training enquiry with We One Aviation. The quickest way to get your answers is on WhatsApp:", "",
+      link, "", "Tap the link and press send. Our team will reply there.", "", "Warm regards,", "We One Aviation"].join("\n");
+    try {
+      const { raw } = buildMail(box, { to: it.email, subject: "Your pilot training enquiry: chat with us on WhatsApp", text });
+      await smtpSend(box, raw, it.email);
+      await rpc("svc_wa_invite_done", { p_id: it.id, p_ok: true, p_error: null });
+      n++;
+    } catch (e) {
+      await rpc("svc_wa_invite_done", { p_id: it.id, p_ok: false, p_error: clip(e) }).catch(() => {});
+    }
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------ one-time copy of the phone's contacts and chat history

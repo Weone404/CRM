@@ -18,6 +18,7 @@ const Insights = lazy(() => import('./whatsapp/Insights'));
 const Setup = lazy(() => import('./whatsapp/Setup'));
 const Settings = lazy(() => import('./whatsapp/Settings'));
 const Accounts = lazy(() => import('./whatsapp/Accounts'));
+const SpendBar = lazy(() => import('./whatsapp/SpendBar'));
 
 export default function WhatsApp({ access }) {
   const route = useRoute();
@@ -77,6 +78,8 @@ export default function WhatsApp({ access }) {
           </div>
         )}
       </div>
+
+      {!chatOpen && <Suspense fallback={null}><SpendBar /></Suspense>}
 
       {manage && ov && !setupDone && section !== 'setup' && !chatOpen && (
         <button type="button" onClick={() => go('setup')} className="w-full glass-card p-3 flex items-center gap-3 text-left" style={{ borderLeft: '4px solid #FF9500' }}>

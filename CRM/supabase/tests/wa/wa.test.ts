@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
-  buildMessage, classify, decide, describe, enquiryRef, fill, placeholders, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
+  aiAnswer, aiPrompt, buildMessage, classify, decide, describe, enquiryRef, fill, mergeOut, placeholders, scrub, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
   templatePayload, verifySignature, type Ctx, type Inbound, type Rule, type Step,
 } from "../../functions/_shared/wa.ts";
 
@@ -325,4 +325,33 @@ test("v2: new buttons route correctly", () => {
   assert.equal(decide(c, tap("Continue here")).patch.current_step, "welcome");
   assert.equal(decide(c, tap("I have a question")).patch.status, "human");
   assert.equal(decide(c, tap("Call me")).patch.status, "human");
+});
+
+// ------------------------------------------------------------------ cost control and AI (migration 168)
+test("168: Meta pricing is read from status webhooks", () => {
+  const p = parseWebhook({ entry: [{ changes: [{ field: "messages", value: { statuses: [
+    { id: "wamid.P1", status: "delivered", pricing: { billable: false, pricing_model: "PMP", type: "free_customer_service", category: "service" } },
+    { id: "wamid.P2", status: "sent", pricing: { billable: true, type: "regular", category: "utility" } }] } }] }] });
+  assert.deepEqual(p.statuses.map((x) => [x.billable, x.price_type, x.category]), [[false, "free_customer_service", "service"], [true, "regular", "utility"]]);
+});
+
+test("168: one message instead of several", () => {
+  const out = mergeOut([{ type: "text", body: "NIOS info." }, { type: "text", body: "Which city?" },
+    { type: "text", body: "Tap one:" }, { type: "buttons", body: "Student or parent?", buttons: [{ id: "s", title: "Student" }] }] as never);
+  assert.equal(out.length, 1);
+  assert.equal((out[0] as { type: string }).type, "buttons");
+  assert.match((out[0] as { body: string }).body, /^NIOS info\.\n\nWhich city\?\n\nTap one:\n\nStudent or parent\?$/);
+  const doc = mergeOut([{ type: "text", body: "Here:" }, { type: "document", link: "https://x/y.pdf", filename: "b.pdf" }] as never);
+  assert.equal(doc.length, 2);                                        // documents stay separate
+});
+
+test("168: AI gets no personal data and says when it can't answer", () => {
+  assert.equal(scrub("I am Riya, 98111 22222, riya@gmail.com"), "I am Riya, [number], [email]");
+  const sys = aiPrompt([{ title: "CPL eligibility", content: "Class 12 with Physics and Maths." }], "9355566991");
+  assert.match(sys, /ONLY the facts/);
+  assert.match(sys, /same language/);
+  assert.match(sys, /Class 12 with Physics and Maths/);
+  assert.equal(aiAnswer("NO_ANSWER"), null);
+  assert.equal(aiAnswer("<think>hmm</think> Haan, CPL ke liye 12th mein Physics aur Maths zaroori hai."), "Haan, CPL ke liye 12th mein Physics aur Maths zaroori hai.");
+  assert.equal(aiAnswer(""), null);
 });

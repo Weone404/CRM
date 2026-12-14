@@ -5,12 +5,13 @@ import Icon from '../icons';
 import { Switch } from '../ui/AppleControls';
 import { confirmDialog } from '../ui/dialogs';
 import { Btn, ErrorBox, Field, More, rpc, run, Spinner, useLoad } from './kit';
+import Savings from './Savings';
 
 const SOURCES = [['website', 'Website enquiries', 'weoneaviation.in / .com, pilotschool.in, Flying Star'], ['meta_form', 'Meta lead forms', 'Facebook and Instagram ads'],
   ['google', 'Google', 'Google Ads and Google enquiries'], ['charter', 'Book My Charter', 'Charter enquiries (Charter welcome)'],
   ['justdial', 'JustDial', 'They enquired on JustDial, not with you directly: off is safer'],
   ['whatsapp_inbound', 'People who write to the number', 'Become a lead in Leads automatically'], ['ctwa', 'Click-to-WhatsApp ads', 'They already wrote first; leave off']];
-const TPL_SLOTS = [['aviation', 'Welcome: We One Aviation'], ['charter', 'Welcome: Book My Charter'], ['justdial', 'Welcome: JustDial'], ['followup_1', 'Follow-up 1'], ['followup_2', 'Follow-up 2']];
+const TPL_SLOTS = [['aviation', 'Welcome: We One Aviation'], ['charter', 'Welcome: Book My Charter'], ['justdial', 'Welcome: JustDial'], ['followup_1', 'Follow-up 1'], ['followup_2', 'Follow-up 2'], ['followup_3', 'Follow-up 3']];
 
 const merge = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b || {})) o[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...(a?.[k] || {}), ...v } : v; return o; };
 
@@ -78,7 +79,7 @@ export default function Settings({ isAdmin, onChange }) {
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <Field label="Quiet from" hint="No follow-ups (India time)"><input type="time" className="glass-input w-full" value={f.quiet_start} onChange={(e) => setF({ ...f, quiet_start: e.target.value })} /></Field>
           <Field label="Quiet until"><input type="time" className="glass-input w-full" value={f.quiet_end} onChange={(e) => setF({ ...f, quiet_end: e.target.value })} /></Field>
-          <Field label="Follow-ups after (hours)" hint="If they never replied, e.g. 24, 72"><input className="glass-input w-full" value={f.followup_hours} onChange={(e) => setF({ ...f, followup_hours: e.target.value })} /></Field>
+          <Field label="Follow-ups after (hours)" hint="If they never replied, e.g. 24, 72, 168"><input className="glass-input w-full" value={f.followup_hours} onChange={(e) => setF({ ...f, followup_hours: e.target.value })} /></Field>
           <Field label="Most follow-ups"><select className="glass-input w-full" value={f.max_followups} onChange={(e) => setF({ ...f, max_followups: e.target.value })}>{[0, 1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
           <Field label="New people per day" hint="Meta's start limit is 250"><input type="number" min="1" className="glass-input w-full" value={f.daily_new_contact_cap} onChange={(e) => setF({ ...f, daily_new_contact_cap: e.target.value })} /></Field>
           <Field label="Counsellor phone" hint="Used as {{counsellor_phone}}"><input className="glass-input w-full" inputMode="tel" value={f.counsellor_phone} onChange={(e) => setF({ ...f, counsellor_phone: e.target.value })} /></Field>
@@ -108,6 +109,8 @@ export default function Settings({ isAdmin, onChange }) {
           ))}
         </div>
       </section>
+
+      <Savings />
 
       {isAdmin && <Team />}
 

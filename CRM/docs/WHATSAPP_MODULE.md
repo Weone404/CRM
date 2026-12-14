@@ -100,12 +100,26 @@ Enquiries are never closed: after the 3rd follow-up the bot stops and the lead s
 "Continue here" restart the welcome step, "I have a question" hands the chat to a person, "Call me" uses the existing
 call-me rule. Book My Charter keeps its own templates until its number is connected.
 
+## Save money (migration 168)
+
+- Spend bar (top of WhatsApp): this month's rupees incl. GST, free replies used of 1,000, paid vs free. Meta's per-message
+  `pricing` (billable / type / category) from status webhooks is saved on `wa_message.billable` / `price_type`.
+- Free nudge (Settings > Save money, off by default): one normal message ~20 h after a student who went quiet, inside the
+  free 24-hour window. Once per window.
+- Invite first (off by default): new leads with an email get a free email (port 465 mailbox, password in the Vault) with
+  the wa.me link; the paid welcome waits `invite_wait_hours` and is dropped as soon as they write.
+- One tap: lead window > "Send from phone · free" opens WhatsApp with the welcome typed in.
+- AI answers (off by default): only when the flow did not understand; facts only from `wa_knowledge`; phone numbers and
+  emails masked before the call; Groq first, Gemini optional (paid key advised: free-tier content is used by Google).
+  Meta's 2026 terms ban general-purpose AI assistants, not a business answering its own customers.
+- Bot replies are merged into one message where possible (each delivered message counts).
+
 ## Tests
 
 ```
 cd CRM/supabase/tests/wa
-PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 + 36 + 4 SQL checks incl. the down migrations
-node --experimental-strip-types --test wa.test.ts                 # 34 engine / Meta / webhook checks
+PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 + 36 + 4 + 20 SQL checks incl. the down migrations
+node --experimental-strip-types --test wa.test.ts                 # 37 engine / Meta / webhook checks
 node ../../../tools/wa-gateway/test.mjs                           # 8 gateway checks
 # UI: phone 390 / tablet 820 / laptop 1440 in headless Chromium (79 checks, screenshots in /tmp/wa_ui_*.png)
 PGHOST=... PGPORT=... PGUSER=postgres PG_MODULE_DIR=<node_modules with pg> PLAYWRIGHT_DIR=<node_modules with playwright> ./ui/run_ui.sh

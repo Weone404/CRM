@@ -14,7 +14,7 @@
 import { safeEqual, verifySignature } from "./ads_meta.ts";
 export { safeEqual, verifySignature };
 
-export const WA_BUILD = "2026-12-14.wa2";
+export const WA_BUILD = "2026-12-14.wa3";
 
 // deno-lint-ignore no-explicit-any
 export type Json = Record<string, any>;
@@ -33,7 +33,7 @@ export interface Inbound {
   text?: string; button_id?: string; button_title?: string; caption?: string;
   media?: { id: string; mime_type?: string; filename?: string }; referral?: Json; payload?: Json; phone_number_id?: string; user_id?: string;
 }
-export interface StatusItem { wamid: string; status: string; error_code?: number; error_text?: string; category?: string }
+export interface StatusItem { wamid: string; status: string; error_code?: number; error_text?: string; category?: string; billable?: boolean; price_type?: string }
 export type OutItem =
   | { type: "text"; body: string }
   | { type: "buttons"; body: string; buttons: { id: string; title: string }[] }
@@ -294,7 +294,9 @@ export function parseWebhook(body: unknown): { messages: Inbound[]; statuses: St
         statuses.push({ wamid: String(s.id), status: String(s.status),
           error_code: err?.code != null ? Number(err.code) : undefined,
           error_text: err ? String(err.error_data?.details ?? err.message ?? err.title ?? "").slice(0, 300) : undefined,
-          category: s.pricing?.category ? String(s.pricing.category) : undefined });
+          category: s.pricing?.category ? String(s.pricing.category) : undefined,
+          ...(typeof s.pricing?.billable === "boolean" ? { billable: s.pricing.billable } : {}),
+          ...(s.pricing?.type ? { price_type: String(s.pricing.type) } : {}) });
       }
     }
   }
@@ -368,6 +370,49 @@ export function parseExtra(body: unknown): { echoes: Echo[]; history: HistoryChu
     }
   }
   return { echoes, history, contacts, accounts };
+}
+
+// ------------------------------------------------------------------ fewer messages (each delivered message counts)
+// Consecutive texts become one message; a text right before buttons or a list goes into that message's body.
+export function mergeOut(out: OutItem[]): OutItem[] {
+  const res: OutItem[] = [];
+  for (const o of out) {
+    const prev = res[res.length - 1];
+    if (prev?.type === "text" && o.type === "text" && prev.body.length + o.body.length + 2 <= 4096) {
+      res[res.length - 1] = { ...prev, body: `${prev.body}\n\n${o.body}` };
+    } else if (prev?.type === "text" && o.type === "buttons" && prev.body.length + o.body.length + 2 <= 1024) {
+      res[res.length - 1] = { ...o, body: `${prev.body}\n\n${o.body}` };
+    } else if (prev?.type === "text" && o.type === "list" && prev.body.length + o.body.length + 2 <= 4096) {
+      res[res.length - 1] = { ...o, body: `${prev.body}\n\n${o.body}` };
+    } else res.push(o);
+  }
+  return res;
+}
+
+// ------------------------------------------------------------------ AI replies (only from your approved knowledge)
+export const AI_WHEN = new Set(["miss", "question after the flow", "not understood twice"]);
+export const AI_NONE = "NO_ANSWER";
+// Personal details never leave the CRM: phone numbers, emails and long digit runs are masked before any AI call.
+export function scrub(text: string): string {
+  return String(text ?? "").replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]").replace(/\+?\d[\d\s-]{6,}\d/g, "[number]").slice(0, 1000);
+}
+export function aiPrompt(knowledge: { title: string; content: string }[], counsellorPhone: string): string {
+  const kb = knowledge.map((k) => `## ${k.title}\n${k.content}`).join("\n\n").slice(0, 12000);
+  return [
+    "You reply on WhatsApp for We One Aviation, a pilot training institute in India, to a student or parent who wrote to us.",
+    "Use ONLY the facts in KNOWLEDGE below. Never invent fees, dates, seats, results, guarantees or anything not written there.",
+    `If KNOWLEDGE does not answer the message, or it asks about fees, payment, loans or anything personal, reply with exactly ${AI_NONE}.`,
+    "Reply in the same language and script the person used (English, Hindi, or Hinglish in Roman letters).",
+    "Write like a warm, professional counsellor: 1 to 3 short sentences, no lists, no emojis, no greeting if they did not greet.",
+    `When useful, end by offering a call with our counsellor on ${counsellorPhone}.`,
+    "", "KNOWLEDGE:", kb || "(empty)",
+  ].join("\n");
+}
+// The model's text, or null when it could not answer from the knowledge.
+export function aiAnswer(raw: string | null | undefined): string | null {
+  const t = String(raw ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  if (!t || t.includes(AI_NONE) || t.length > 1200) return null;
+  return t;
 }
 
 // ------------------------------------------------------------------ sending
