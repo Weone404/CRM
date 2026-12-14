@@ -14,7 +14,7 @@
 import { safeEqual, verifySignature } from "./ads_meta.ts";
 export { safeEqual, verifySignature };
 
-export const WA_BUILD = "2026-11-27.wa1";
+export const WA_BUILD = "2026-12-14.wa2";
 
 // deno-lint-ignore no-explicit-any
 export type Json = Record<string, any>;
@@ -31,7 +31,7 @@ export interface Rule {
 export interface Inbound {
   wamid: string; from: string; profile_name?: string; ts?: string; kind: string;
   text?: string; button_id?: string; button_title?: string; caption?: string;
-  media?: { id: string; mime_type?: string; filename?: string }; referral?: Json; payload?: Json; phone_number_id?: string;
+  media?: { id: string; mime_type?: string; filename?: string }; referral?: Json; payload?: Json; phone_number_id?: string; user_id?: string;
 }
 export interface StatusItem { wamid: string; status: string; error_code?: number; error_text?: string; category?: string }
 export type OutItem =
@@ -268,7 +268,8 @@ export function parseWebhook(body: unknown): { messages: Inbound[]; statuses: St
         if (!m?.id || !m?.from) continue;
         const kind = String(m.type ?? "unsupported");
         const it: Inbound = { wamid: String(m.id), from: String(m.from), profile_name: names.get(String(m.from)) || undefined,
-          ts: m.timestamp ? String(m.timestamp) : undefined, kind, phone_number_id: pid || undefined };
+          ts: m.timestamp ? String(m.timestamp) : undefined, kind, phone_number_id: pid || undefined,
+          user_id: m.from_user_id ? String(m.from_user_id) : undefined };
         if (kind === "text") it.text = String(m.text?.body ?? "");
         else if (kind === "button") { it.button_title = String(m.button?.text ?? ""); it.button_id = String(m.button?.payload ?? ""); }
         else if (kind === "interactive") {
@@ -298,6 +299,75 @@ export function parseWebhook(body: unknown): { messages: Inbound[]; statuses: St
     }
   }
   return { messages, statuses };
+}
+
+// ------------------------------------------------------------------ coexistence (number also on the WhatsApp Business app)
+// smb_message_echoes = messages the business typed on the phone; history = the phone's past chats (up to 180 days, in chunks);
+// smb_app_state_sync = the phone's saved contacts; account_update = e.g. PARTNER_REMOVED when the business disconnects us.
+export interface Echo { phone_number_id?: string; wamid: string; to: string; ts?: string; kind: string; text?: string; user_id?: string; payload?: Json }
+export interface HistoryChunk { phone_number_id?: string; business_phone?: string; progress?: number; phase?: number; chunk?: number; error?: string;
+  threads: { wa_id: string; user_id?: string; messages: { wamid: string; from: string; ts?: string; kind: string; text?: string; status?: string }[] }[] }
+export interface ContactSync { phone_number_id?: string; items: { phone: string; name?: string; user_id?: string; action: string }[] }
+export interface AccountEvent { event: string; waba_id?: string; reason?: string; initiated_by?: string }
+
+function textOf(m: Json): string | undefined {
+  const k = String(m?.type ?? "");
+  if (k === "text") return String(m.text?.body ?? "");
+  const md = m?.[k];
+  if (md?.caption) return String(md.caption);
+  if (k === "interactive") return String(m.interactive?.body?.text ?? m.interactive?.button_reply?.title ?? "") || undefined;
+  if (k === "template") return m.template?.name ? `[template] ${m.template.name}` : undefined;
+  return undefined;
+}
+
+export function parseExtra(body: unknown): { echoes: Echo[]; history: HistoryChunk[]; contacts: ContactSync[]; accounts: AccountEvent[] } {
+  const echoes: Echo[] = [], history: HistoryChunk[] = [], contacts: ContactSync[] = [], accounts: AccountEvent[] = [];
+  const entries = Array.isArray((body as Json)?.entry) ? (body as Json).entry : [];
+  for (const e of entries) {
+    for (const ch of Array.isArray(e?.changes) ? e.changes : []) {
+      const v = ch?.value;
+      if (!v) continue;
+      const pid = v?.metadata?.phone_number_id ? String(v.metadata.phone_number_id) : undefined;
+      const biz = v?.metadata?.display_phone_number ? String(v.metadata.display_phone_number) : undefined;
+      if (ch.field === "smb_message_echoes") {
+        for (const m of Array.isArray(v.message_echoes) ? v.message_echoes : []) {
+          if (!m?.id || !m?.to) continue;
+          const kind = String(m.type ?? "unsupported");
+          echoes.push({ phone_number_id: pid, wamid: String(m.id), to: String(m.to), ts: m.timestamp ? String(m.timestamp) : undefined, kind,
+            text: textOf(m), user_id: m.to_user_id ? String(m.to_user_id) : undefined, payload: { type: kind, from_phone_app: true } });
+        }
+      } else if (ch.field === "history") {
+        for (const h of Array.isArray(v.history) ? v.history : []) {
+          const md = h?.metadata ?? {};
+          const err = Array.isArray(h?.errors) ? h.errors[0] : undefined;
+          const chunk: HistoryChunk = { phone_number_id: pid, business_phone: biz, threads: [],
+            progress: md.progress != null ? Number(md.progress) : undefined, phase: md.phase != null ? Number(md.phase) : undefined,
+            chunk: md.chunk_order != null ? Number(md.chunk_order) : undefined,
+            error: err ? `${err.code ?? ""} ${err.message ?? err.title ?? ""}`.trim().slice(0, 300) : undefined };
+          for (const t of Array.isArray(h?.threads) ? h.threads : []) {
+            const wa = String(t?.context?.wa_id ?? t?.id ?? "");
+            if (!wa) continue;
+            chunk.threads.push({ wa_id: wa, user_id: t?.context?.user_id ? String(t.context.user_id) : undefined,
+              messages: (Array.isArray(t.messages) ? t.messages : []).filter((m: Json) => m?.id).map((m: Json) => ({
+                wamid: String(m.id), from: String(m.from ?? ""), ts: m.timestamp ? String(m.timestamp) : undefined,
+                kind: String(m.type ?? "unsupported"), text: textOf(m),
+                status: m.history_context?.status ? String(m.history_context.status).toLowerCase() : undefined })) });
+          }
+          history.push(chunk);
+        }
+      } else if (ch.field === "smb_app_state_sync") {
+        const items = (Array.isArray(v.state_sync) ? v.state_sync : []).filter((s: Json) => s?.type === "contact" && s?.contact)
+          .map((s: Json) => ({ phone: String(s.contact.phone_number ?? ""), name: String(s.contact.full_name ?? s.contact.first_name ?? "") || undefined,
+            user_id: s.contact.user_id ? String(s.contact.user_id) : undefined, action: String(s.action ?? "add") }));
+        if (items.length) contacts.push({ phone_number_id: pid, items });
+      } else if (ch.field === "account_update" && v.event) {
+        accounts.push({ event: String(v.event), waba_id: v.waba_info?.waba_id ? String(v.waba_info.waba_id) : (e?.id ? String(e.id) : undefined),
+          reason: v.disconnection_info?.reason ? String(v.disconnection_info.reason) : undefined,
+          initiated_by: v.disconnection_info?.initiated_by ? String(v.disconnection_info.initiated_by) : undefined });
+      }
+    }
+  }
+  return { echoes, history, contacts, accounts };
 }
 
 // ------------------------------------------------------------------ sending
@@ -388,7 +458,7 @@ export interface Push { title: string; body: string; url: string; tag: string }
 export function pushesFor(events: PushEvent[]): Push[] {
   const one = (e: PushEvent): Push => {
     const who = e.name || "A lead";
-    const url = e.conversation_id ? `/#/whatsapp/inbox?c=${e.conversation_id}` : "/#/whatsapp";
+    const url = e.conversation_id ? `/#/whatsapp/inbox?c=${e.conversation_id}` : e.kind.startsWith("number_") ? "/#/whatsapp/accounts" : "/#/whatsapp";
     const said = e.detail?.text ? ` "${String(e.detail.text).slice(0, 80)}"` : "";
     const t: Record<string, [string, string]> = {
       handoff: [`💬 ${who} wants a counsellor`, `Open the chat and reply.${said}`],
@@ -397,6 +467,8 @@ export function pushesFor(events: PushEvent[]): Push[] {
       send_failed: [`⚠️ WhatsApp message to ${who} failed`, String(e.detail?.text ?? "Open the chat to see why.")],
       inbound_for_person: [`💬 ${who} replied`, said ? said.trim() : "Open the chat to answer."],
       brochure_missing: ["📄 Brochure link missing", "Add it in WhatsApp > Settings so the bot can send it."],
+      number_connected: [`✅ WhatsApp ${String(e.detail?.phone ?? "number")} connected`, "Chats from this number now come into the CRM."],
+      number_disconnected: ["⚠️ A WhatsApp number was disconnected", "Replies from the CRM stopped for it. Open WhatsApp > Accounts to reconnect."],
     };
     const [title, body] = t[e.kind] ?? [`WhatsApp: ${e.kind.replace(/_/g, " ")}`, who];
     return { title: title.slice(0, 90), body: body.slice(0, 180), url, tag: `wa-${e.kind}-${e.conversation_id ?? e.id}` };

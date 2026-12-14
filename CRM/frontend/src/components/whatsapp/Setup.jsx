@@ -34,7 +34,11 @@ export default function Setup({ onChange }) {
           <div className="h-2 rounded-full mt-2 overflow-hidden" style={{ background: 'rgba(118,118,128,0.16)' }}>
             <div className="h-full rounded-full" style={{ width: `${(done / 11) * 100}%`, background: '#1FA855', transition: 'width .4s' }} />
           </div>
-          <div className="text-xs text-glass-secondary mt-1.5">Use a new number that is not on the WhatsApp app. Meta API version: {d.api_version}.</div>
+          <div className="text-xs text-glass-secondary mt-1.5">
+            To use a number that is already on the WhatsApp Business app, connect it in{' '}
+            <button type="button" className="font-semibold underline" style={{ color: '#007AFF' }} onClick={() => navigate('whatsapp', 'accounts')}>Accounts</button>
+            {' '}(no manual steps). Checks below are for the default number. Meta API version: {d.api_version}.
+          </div>
         </div>
         <Btn onClick={() => check()} busyText="Checking with Meta"><Icon name="refresh" size={15} />Check all</Btn>
       </div>

@@ -4,21 +4,26 @@
 import * as webpush from "jsr:@negrel/webpush@0.5.0";
 import { admin, rpc } from "./ads_deno.ts";
 import {
-  buildMessage, decide, describe, graph, parseWebhook, pushesFor, sendMessage,
+  buildMessage, decide, describe, graph, parseExtra, parseWebhook, pushesFor, sendMessage,
   type Ctx, type FetchFn, type Inbound, type Json, type OutItem, type PushEvent, type Tpl,
 } from "./wa.ts";
 
 export type Secrets = { token: string | null; app_secret: string | null; verify_token: string | null; version: string;
-  phone_number_id: string | null; waba_id: string | null; app_id: string | null };
+  phone_number_id: string | null; waba_id: string | null; app_id: string | null; brands?: string[] | null;
+  display_phone?: string | null; is_coexistence?: boolean };
 
 export const fetchFn: FetchFn = (url, init) => fetch(url, init);
-let cached: { at: number; s: Secrets } | null = null;
-export async function secrets(fresh = false): Promise<Secrets> {
-  if (!fresh && cached && Date.now() - cached.at < 60_000) return cached.s;
-  const s = await rpc("svc_wa_secrets") as Secrets;
-  cached = { at: Date.now(), s };
+// Each brand has its own number and token (WhatsApp > Accounts). No brand = the default number, as before.
+const cache = new Map<string, { at: number; s: Secrets }>();
+export async function secrets(fresh = false, brand?: string | null, phoneNumberId?: string | null): Promise<Secrets> {
+  const key = `${brand ?? ""}|${phoneNumberId ?? ""}`;
+  const hit = cache.get(key);
+  if (!fresh && hit && Date.now() - hit.at < 60_000) return hit.s;
+  const s = await rpc("svc_wa_secrets", { p_brand: brand ?? null, p_phone_number_id: phoneNumberId ?? null }) as Secrets;
+  cache.set(key, { at: Date.now(), s });
   return s;
 }
+export function forgetSecrets() { cache.clear(); }
 
 const clip = (e: unknown) => String((e as Error)?.message ?? e).replace(/\d{8,}/g, "#").slice(0, 300);
 async function logError(place: string, e: unknown, ctx: Json = {}) {
@@ -31,8 +36,8 @@ export async function sendQueue(ids?: number[], limit = 20): Promise<{ sent: num
   const claimed = await rpc("svc_wa_claim", { p_ids: ids ?? null, p_limit: limit }) as Json[];
   let sent = 0, failed = 0;
   if (!claimed?.length) return { sent, failed };
-  const s = await secrets();
   for (const c of claimed) {                          // one by one: replies in a chat keep their order
+    const s = await secrets(false, c.brand ? String(c.brand) : null);   // the number of the chat's brand
     const item = c.item as OutItem;
     const tpl = c.template as Tpl | null;
     let shown: Json = { kind: item.type, body: (item as { body?: string }).body ?? null };
@@ -61,7 +66,13 @@ export async function sendQueue(ids?: number[], limit = 20): Promise<{ sent: num
 export async function processRaw(id: number, body: unknown): Promise<{ messages: number; statuses: number }> {
   try {
     const { messages, statuses } = parseWebhook(body);
+    const x = parseExtra(body);
     if (statuses.length) await rpc("svc_wa_status", { p_items: statuses });
+    // Phone-app side first, so a chat the business already answered on the phone is not picked up by the bot.
+    for (const a of x.accounts) { await rpc("svc_wa_account_event", { p: a }); forgetSecrets(); }
+    for (const c of x.contacts) await rpc("svc_wa_contacts_sync", { p: c });
+    if (x.echoes.length) await rpc("svc_wa_echo", { p: { items: x.echoes } });
+    for (const h of x.history) await rpc("svc_wa_history", { p: h });
     for (const m of messages) await handleInbound(m);
     await rpc("svc_wa_raw_done", { p_id: id, p_error: null });
     return { messages: messages.length, statuses: statuses.length };
@@ -84,7 +95,7 @@ async function handleInbound(m: Inbound) {
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "audio/ogg": "ogg", "audio/mpeg": "mp3",
   "audio/mp4": "m4a", "audio/aac": "aac", "video/mp4": "mp4", "application/pdf": "pdf" };
 async function saveMedia(m: Inbound, conv: string) {
-  const s = await secrets();
+  const s = await secrets(false, null, m.phone_number_id ?? null);   // the token of the number that received it
   if (!s.token || !m.media?.id) return;
   const meta = await graph(fetchFn, s.version, s.token, m.media.id);
   if (!meta.ok || !meta.data?.url) throw new Error(meta.message ?? "No media URL from Meta");
@@ -97,6 +108,31 @@ async function saveMedia(m: Inbound, conv: string) {
   const up = await admin.storage.from("wa-media").upload(path, bytes, { contentType: type, upsert: true });
   if (up.error) throw new Error(up.error.message);
   await rpc("svc_wa_media_saved", { p_wamid: m.wamid, p_path: path });
+}
+
+// ------------------------------------------------------------------ one-time copy of the phone's contacts and chat history
+// Coexistence numbers: Meta allows each request once, within 24 hours of connecting (svc_wa_sync_due decides who is due).
+export async function syncDue(): Promise<number> {
+  const due = await rpc("svc_wa_sync_due") as { phone_number_id: string; contacts: boolean; history: boolean }[];
+  let n = 0;
+  for (const d of due ?? []) {
+    await rpc("svc_wa_number_update", { p_pid: d.phone_number_id, p: { sync_tried: true } });
+    const s = await secrets(true, null, d.phone_number_id);
+    if (!s.token) continue;
+    for (const type of (["contacts", "history"] as const).filter((t) => d[t])) {
+      const r = await graph(fetchFn, s.version, s.token, `${d.phone_number_id}/smb_app_data`, "POST",
+        { messaging_product: "whatsapp", sync_type: type === "contacts" ? "smb_app_state_sync" : "history" });
+      if (r.ok) {
+        n++;
+        await rpc("svc_wa_number_update", { p_pid: d.phone_number_id, p: {
+          [`${type}_sync_id`]: String(r.data?.request_id ?? "requested"), sync_error: "", steps: { [`${type}_requested`]: new Date().toISOString() } } });
+      } else {
+        await rpc("svc_wa_number_update", { p_pid: d.phone_number_id, p: { sync_error: `${type}: ${r.message ?? "Meta refused"}` } });
+        await logError("smb_app_data", r.message ?? "refused", { type });
+      }
+    }
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------ phone notifications (the CRM's existing push setup)

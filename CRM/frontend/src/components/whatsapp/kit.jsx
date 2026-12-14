@@ -19,7 +19,7 @@ export async function admin(action, body = {}) {
 }
 
 export const SOURCE = { website: 'Website', meta_form: 'Meta form', google: 'Google', charter: 'Book My Charter', justdial: 'JustDial',
-  whatsapp_inbound: 'Wrote to us', ctwa: 'WhatsApp ad', test: 'Test', other: 'Other', messaged_us: 'Wrote to us' };
+  whatsapp_inbound: 'Wrote to us', phone_app: 'Phone app', ctwa: 'WhatsApp ad', test: 'Test', other: 'Other', messaged_us: 'Wrote to us' };
 export const BRAND = { aviation: 'We One Aviation', charter: 'Book My Charter' };
 
 export function ago(iso) {

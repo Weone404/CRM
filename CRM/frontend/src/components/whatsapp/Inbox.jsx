@@ -214,7 +214,7 @@ function WindowTimer({ ends }) {
 
 function Bubble({ m }) {
   const out = m.direction === 'out';
-  const who = out ? (m.sent_by === 'bot' ? 'Bot' : m.sent_by === 'system' ? 'Auto' : m.sent_by || 'Staff') : null;
+  const who = out ? (m.sent_by === 'bot' ? 'Bot' : m.sent_by === 'system' ? 'Auto' : m.sent_by === 'phone' ? 'Phone' : m.sent_by || 'Staff') : null;
   return (
     <div className={`flex ${out ? 'justify-end' : 'justify-start'}`}>
       <div className="max-w-[85%] sm:max-w-[70%] min-w-0 rounded-2xl px-3 py-2 text-[14px] leading-snug shadow-sm break-words"
@@ -222,6 +222,7 @@ function Bubble({ m }) {
         {m.template_name && <div className="text-[11px] font-semibold mb-0.5" style={{ color: '#1E8E3E' }}>Template · {m.template_name}</div>}
         {m.kind === 'document' && <div className="flex items-center gap-1.5 text-[13px] font-semibold mb-0.5"><Icon name="policy" size={14} />{m.filename || 'Document'}</div>}
         {['image', 'audio', 'video', 'sticker', 'voice'].includes(m.kind) && <div className="text-[13px] font-semibold mb-0.5">{({ image: '📷 Photo', audio: '🎤 Voice note', voice: '🎤 Voice note', video: '🎬 Video', sticker: 'Sticker' })[m.kind]}{m.media_path ? ' (saved)' : ''}</div>}
+        {m.kind === 'media_placeholder' && !m.body && <div className="text-[13px] text-glass-secondary">📎 Media (kept on the phone)</div>}
         {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
         {Array.isArray(m.buttons) && m.buttons.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1.5">{m.buttons.map((b) => <span key={b} className="text-[12px] px-2 py-0.5 rounded-full" style={{ background: 'rgba(0,122,255,0.1)', color: '#0A63CE' }}>{b}</span>)}</div>

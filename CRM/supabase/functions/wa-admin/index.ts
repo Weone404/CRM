@@ -9,11 +9,18 @@
 //   {action: "test_welcome", phone, brand}  Setup's test: the welcome template to a test number
 //   {action: "simulate", brand, step, text|button}   the flow's answer, nothing sent or saved
 //   {action: "flush"}                       send whatever is due now (Manage only)
+//   {action: "connect", code, waba_id, phone_number_id, business_id?, brand, label?, coexistence?, pin?}
+//                                           WhatsApp > Accounts > Connect: Meta's Embedded Signup returns a one-time code
+//                                           (valid 30 seconds) and the ids; this swaps it for the business token, subscribes
+//                                           the app, registers the number if it is not on the WhatsApp Business app, saves it
+//                                           as the brand's number, asks for the phone's contacts + history, submits templates
+//   {action: "sync_now"}                    ask Meta now for any contacts / history copy still due
+// brand on checks / subscribe / register / templates_*: that brand's number (default: the default number).
 // The access token never leaves this function; answers never include it.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { asUser, cors, HttpError, json, rpc } from "../_shared/ads_deno.ts";
 import { decide, graph, templatePayload, WA_BUILD, type Ctx, type Json } from "../_shared/wa.ts";
-import { fetchFn, secrets, sendQueue, type Secrets } from "../_shared/wa_run.ts";
+import { fetchFn, forgetSecrets, secrets, sendQueue, syncDue, type Secrets } from "../_shared/wa_run.ts";
 
 type Check = { ok: boolean; detail: string; number?: Json };
 const OK_NAMES = new Set(["APPROVED", "AVAILABLE_WITHOUT_REVIEW"]);
@@ -90,7 +97,7 @@ async function runCheck(step: string, s: Secrets, setup: Json): Promise<Check> {
       return { ok: true, detail: `Messages arrive${setup.gateway_seen_at ? " through the Cloudflare gateway" : ""}. Last one ${new Date(setup.last_inbound_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}.` };
     }
     case "templates": {
-      const sync = await syncTemplates(s);
+      const sync = await syncTemplates(s, s.brands?.length === 1 ? s.brands[0] : null);
       if (!sync.ok) return { ok: false, detail: sync.detail };
       const t = await rpc("svc_wa_template_state") as Json;
       return t.welcome_approved ? { ok: true, detail: `Welcome template approved. ${t.approved} approved, ${t.pending} waiting, ${t.rejected} rejected.` }
@@ -108,7 +115,34 @@ async function runCheck(step: string, s: Secrets, setup: Json): Promise<Check> {
   return { ok: false, detail: "Unknown step" };
 }
 
-async function syncTemplates(s: Secrets): Promise<{ ok: boolean; detail: string; count?: number }> {
+const brandOf = (x: unknown) => x === "charter" ? "charter" : x === "aviation" ? "aviation" : null;
+
+// Templates live in one WhatsApp account. One account for both brands: as before. Separate accounts: each brand's own.
+async function syncAll(brand: string | null): Promise<{ ok: boolean; detail: string; count?: number }> {
+  if (brand) return syncTemplates(await secrets(true, brand), brand);
+  const a = await secrets(true, "aviation"), c = await secrets(true, "charter");
+  if (!c.waba_id || c.waba_id === a.waba_id) return syncTemplates(await secrets(true), null);
+  const r1 = await syncTemplates(a, "aviation"), r2 = await syncTemplates(c, "charter");
+  return { ok: r1.ok && r2.ok, detail: [r1.detail, r2.detail].join(" "), count: (r1.count ?? 0) + (r2.count ?? 0) };
+}
+
+async function submitTemplates(s: Secrets, list: Json[], brand: string | null, names: Set<string>): Promise<Json[]> {
+  const todo = list.filter((t) => (names.size ? names.has(t.name) : true) && ["draft", "rejected"].includes(t.meta_status)
+    && (!brand || t.brand === brand));
+  const results: Json[] = [];
+  for (const t of todo) {
+    const r = await graph(fetchFn, s.version, s.token ?? "", `${s.waba_id}/message_templates`, "POST",
+      templatePayload({ name: t.name, language: t.language, category: t.category, body: t.body, footer: t.footer, buttons: t.buttons }));
+    results.push(r.ok ? { name: t.name, language: t.language, id: r.data.id, status: r.data.status ?? "PENDING", category: r.data.category, waba_id: s.waba_id }
+      // already in this account (e.g. made earlier in WhatsApp Manager): read its real status on the next sync
+      : r.code === 100 && /already exists|same name/i.test(r.message ?? "") ? { name: t.name, language: t.language, status: "PENDING", waba_id: s.waba_id }
+      : { name: t.name, language: t.language, status: "REJECTED", rejected_reason: r.message });
+  }
+  if (results.length) await rpc("svc_wa_templates_meta", { p_items: results, p_brand: brand });
+  return results;
+}
+
+async function syncTemplates(s: Secrets, brand: string | null = null): Promise<{ ok: boolean; detail: string; count?: number }> {
   if (!s.token || !s.waba_id) return { ok: false, detail: "Save the token and the WhatsApp Business Account ID first." };
   const items: Json[] = [];
   let path = `${s.waba_id}/message_templates?fields=name,language,status,category,rejected_reason,id&limit=200`;
@@ -119,7 +153,7 @@ async function syncTemplates(s: Secrets): Promise<{ ok: boolean; detail: string;
     const next = String(r.data?.paging?.next ?? "");
     path = next.startsWith("https://graph.facebook.com/") ? next.replace(/^https:\/\/graph\.facebook\.com\/v[0-9.]+\//, "") : "";
   }
-  const n = await rpc("svc_wa_templates_meta", { p_items: items }) as number;
+  const n = await rpc("svc_wa_templates_meta", { p_items: items.map((t) => ({ ...t, waba_id: s.waba_id })), p_brand: brand }) as number;
   return { ok: true, detail: `${n} templates updated from Meta.`, count: n };
 }
 
@@ -133,7 +167,7 @@ Deno.serve(async (req) => {
       case "checks": {
         await needManage(req);
         const setup = await asUser(req, "api_wa_setup") as Json;
-        const s = await secrets(true);
+        const s = await secrets(true, brandOf(b.brand));
         const all = ["app", "token", "number", "ids", "subscribed", "registered", "webhook", "templates", "test"];
         const steps = (Array.isArray(b.steps) && b.steps.length ? b.steps : all).filter((x: string) => all.includes(x));
         const results: Record<string, Check> = {};
@@ -147,7 +181,7 @@ Deno.serve(async (req) => {
       }
       case "subscribe": {
         await needManage(req);
-        const s = await secrets(true);
+        const s = await secrets(true, brandOf(b.brand));
         if (!s.token || !s.waba_id) throw new HttpError(422, "Save the token and the WhatsApp Business Account ID first");
         const r = await graph(fetchFn, s.version, s.token, `${s.waba_id}/subscribed_apps`, "POST");
         if (!r.ok) throw new HttpError(422, `Meta: ${r.message}`);
@@ -157,7 +191,7 @@ Deno.serve(async (req) => {
         await needManage(req);
         const pin = String(b.pin ?? "");
         if (!/^\d{6}$/.test(pin)) throw new HttpError(422, "The PIN is 6 digits (it becomes the number's two-step verification PIN; keep it safe)");
-        const s = await secrets(true);
+        const s = await secrets(true, brandOf(b.brand));
         if (!s.token || !s.phone_number_id) throw new HttpError(422, "Save the token and the Phone Number ID first");
         const r = await graph(fetchFn, s.version, s.token, `${s.phone_number_id}/register`, "POST", { messaging_product: "whatsapp", pin });
         if (!r.ok) throw new HttpError(422, `Meta: ${r.message}`);
@@ -165,24 +199,23 @@ Deno.serve(async (req) => {
       }
       case "templates_submit": {
         await needManage(req);
-        const s = await secrets(true);
-        if (!s.token || !s.waba_id) throw new HttpError(422, "Save the token and the WhatsApp Business Account ID first");
         const list = (await asUser(req, "api_wa_templates") as Json).templates as Json[];
         const want = new Set<string>(Array.isArray(b.names) ? b.names : []);
-        const todo = list.filter((t) => (want.size ? want.has(t.name) : true) && ["draft", "rejected"].includes(t.meta_status));
         const results: Json[] = [];
-        for (const t of todo) {
-          const r = await graph(fetchFn, s.version, s.token, `${s.waba_id}/message_templates`, "POST",
-            templatePayload({ name: t.name, language: t.language, category: t.category, body: t.body, footer: t.footer, buttons: t.buttons }));
-          results.push(r.ok ? { name: t.name, language: t.language, id: r.data.id, status: r.data.status ?? "PENDING", category: r.data.category }
-            : { name: t.name, language: t.language, status: "REJECTED", rejected_reason: r.message });
+        const brand = brandOf(b.brand);
+        const a = await secrets(true, "aviation"), c = await secrets(true, "charter");
+        // each brand's templates go to the account of that brand's number
+        const groups: [Secrets, string | null][] = brand ? [[brand === "charter" ? c : a, brand]]
+          : !c.waba_id || c.waba_id === a.waba_id ? [[await secrets(true), null]] : [[a, "aviation"], [c, "charter"]];
+        for (const [s, br] of groups) {
+          if (!s.token || !s.waba_id) throw new HttpError(422, "Save the token and the WhatsApp Business Account ID first");
+          results.push(...await submitTemplates(s, list, br, want));
         }
-        if (results.length) await rpc("svc_wa_templates_meta", { p_items: results });
         return json(req, 200, { submitted: results.length, results: results.map((x) => ({ name: x.name, status: x.status, reason: x.rejected_reason ?? null })) });
       }
       case "templates_sync": {
         await asUser(req, "api_wa_templates");
-        const r = await syncTemplates(await secrets(true));
+        const r = await syncAll(brandOf(b.brand));
         if (!r.ok) throw new HttpError(422, r.detail);
         return json(req, 200, r);
       }
@@ -210,6 +243,74 @@ Deno.serve(async (req) => {
       case "flush": {
         await needManage(req);
         return json(req, 200, await sendQueue(undefined, 20));
+      }
+      case "connect": {
+        await needManage(req);
+        const me = await asUser(req, "api_wa_accounts") as Json;
+        const brand = brandOf(b.brand);
+        if (!brand) throw new HttpError(422, "Choose which company this number is for");
+        const code = String(b.code ?? ""), waba = String(b.waba_id ?? "").replace(/\D/g, ""), pid = String(b.phone_number_id ?? "").replace(/\D/g, "");
+        if (!code) throw new HttpError(422, "Meta did not send a sign-up code. Press Connect WhatsApp again.");
+        if (!waba || !pid) throw new HttpError(422, "Meta did not send the account and number ids. Press Connect WhatsApp again and finish every screen.");
+        const base = await secrets(true);
+        if (!base.app_id || !base.app_secret) throw new HttpError(422, "Save the App ID and App Secret in WhatsApp > Setup first");
+        const steps: Json[] = [];
+        const step = (key: string, ok: boolean, detail: string) => { steps.push({ key, ok, detail }); return ok; };
+        // 1. the one-time code -> the business token (must happen within 30 seconds of the code being issued)
+        const tok = await graph(fetchFn, base.version, `${base.app_id}|${base.app_secret}`,
+          `oauth/access_token?client_id=${encodeURIComponent(base.app_id)}&client_secret=${encodeURIComponent(base.app_secret)}&code=${encodeURIComponent(code)}`);
+        const token = String(tok.data?.access_token ?? "");
+        if (!tok.ok || !token) {
+          step("token", false, `Meta did not accept the sign-up code: ${tok.message ?? "no token"}. Codes last 30 seconds; press Connect WhatsApp again.`);
+          return json(req, 200, { ok: false, steps });
+        }
+        step("token", true, "Business token received and stored in the Vault.");
+        const g = (path: string, method = "GET", body?: Json) => graph(fetchFn, base.version, token, path, method, body);
+        // 2. the number
+        const num = await g(`${pid}?fields=display_phone_number,verified_name,quality_rating,status,name_status,platform_type,is_on_biz_app`);
+        const n = num.ok ? num.data : {};
+        const coex = b.coexistence === true || n.is_on_biz_app === true;
+        step("number", num.ok, num.ok ? `${n.display_phone_number ?? pid} · ${n.verified_name ?? ""}${coex ? " · stays on the WhatsApp Business app" : ""}`
+          : `Could not read the number: ${num.message}`);
+        // 3. save (token in the Vault, number becomes this brand's)
+        await rpc("svc_wa_connect_save", { p: { phone_number_id: pid, waba_id: waba, business_id: b.business_id ?? null, brand, token,
+          label: b.label ?? null, app_id: base.app_id, is_coexistence: coex, display_phone: n.display_phone_number ?? null,
+          verified_name: n.verified_name ?? null, quality_rating: n.quality_rating ?? null, status: n.status ?? null, by: me?.me ?? null } });
+        forgetSecrets();
+        // 4. webhooks for this account
+        const sub = await g(`${waba}/subscribed_apps`, "POST");
+        step("subscribed", sub.ok, sub.ok ? "Messages from this number now come to the CRM." : `Subscribe failed: ${sub.message}`);
+        // 5. register: only numbers that are not on the WhatsApp Business app (Meta: coexistence numbers are already registered)
+        let needPin = false;
+        if (coex) step("registered", true, "No registration needed: the number keeps working on the phone.");
+        else if (n.status === "CONNECTED") step("registered", true, "Already registered on the Cloud API.");
+        else if (/^\d{6}$/.test(String(b.pin ?? ""))) {
+          const r = await g(`${pid}/register`, "POST", { messaging_product: "whatsapp", pin: String(b.pin) });
+          step("registered", r.ok, r.ok ? "Registered on the Cloud API." : `Register failed: ${r.message}`);
+        } else { needPin = true; step("registered", false, "Choose a 6-digit PIN to finish (it becomes the number's two-step PIN)."); }
+        // 6. phone contacts + chat history (coexistence; Meta allows it once, within 24 hours)
+        if (coex) {
+          const k = await syncDue().catch(() => 0);
+          step("sync", k > 0, k > 0 ? "Asked the phone for its contacts and chat history (the phone shows a prompt to share history)."
+            : "The contacts / history request will be retried automatically every few minutes.");
+        }
+        // 7. this brand's starter templates in this account
+        const s2 = await secrets(true, brand);
+        const list = (await asUser(req, "api_wa_templates") as Json).templates as Json[];
+        const sent = await submitTemplates(s2, list, brand, new Set()).catch((e) => { step("templates", false, String(e)); return null; });
+        if (sent) {
+          await syncTemplates(s2, brand).catch(() => null);
+          const bad = sent.filter((x) => x.status === "REJECTED");
+          step("templates", !bad.length, sent.length ? `${sent.length - bad.length} template(s) sent to Meta for approval${bad.length ? `; ${bad.length} refused: ${bad[0].rejected_reason}` : ""}.`
+            : "Templates already in this account.");
+        }
+        await rpc("svc_wa_number_update", { p_pid: pid, p: { steps: Object.fromEntries(steps.map((x) => [x.key, x.ok])) } });
+        return json(req, 200, { ok: steps.every((x) => x.ok || x.key === "sync"), need_pin: needPin, steps,
+          number: { display_phone: n.display_phone_number ?? null, verified_name: n.verified_name ?? null, coexistence: coex } });
+      }
+      case "sync_now": {
+        await needManage(req);
+        return json(req, 200, { requested: await syncDue() });
       }
       default:
         throw new HttpError(400, "Unknown action");

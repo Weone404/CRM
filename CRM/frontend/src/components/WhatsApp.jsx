@@ -17,6 +17,7 @@ const Templates = lazy(() => import('./whatsapp/Templates'));
 const Insights = lazy(() => import('./whatsapp/Insights'));
 const Setup = lazy(() => import('./whatsapp/Setup'));
 const Settings = lazy(() => import('./whatsapp/Settings'));
+const Accounts = lazy(() => import('./whatsapp/Accounts'));
 
 export default function WhatsApp({ access }) {
   const route = useRoute();
@@ -32,6 +33,7 @@ export default function WhatsApp({ access }) {
       { id: 'templates', label: 'Templates', icon: 'form', hint: 'Messages Meta approves' }] },
     { label: 'Results', items: [{ id: 'insights', label: 'Insights', icon: 'chart', hint: 'Replies, bookings and cost by source' }] },
     manage && { label: 'Setup', items: [
+      { id: 'accounts', label: 'Accounts', icon: 'phone', hint: 'Numbers per company; + New to connect' },
       { id: 'setup', label: 'Setup', icon: 'checkCircle', hint: ov ? `${ov.setup_ok} of ${ov.setup_total} done` : 'Connect WhatsApp', count: ov && !setupDone ? ov.setup_total - ov.setup_ok : 0 },
       { id: 'settings', label: 'Settings', icon: 'settings', hint: 'Go live, test numbers, timing' }] },
   ].filter(Boolean);
@@ -96,6 +98,7 @@ export default function WhatsApp({ access }) {
         {section === 'flow' && <Flow manage={manage} />}
         {section === 'templates' && <Templates manage={manage} />}
         {section === 'insights' && <Insights />}
+        {section === 'accounts' && manage && <Accounts onChange={reload} />}
         {section === 'setup' && manage && <Setup onChange={reload} />}
         {section === 'settings' && manage && <Settings isAdmin={!!access?.is_admin} onChange={reload} />}
       </Suspense>

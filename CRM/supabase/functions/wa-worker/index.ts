@@ -3,11 +3,12 @@
 //   1. deliveries that arrived but were not processed (a crash, a timeout) go through the flow again;
 //   2. follow-ups that are due are queued (only people who never replied);
 //   3. everything due is sent, in batches, until about 45 seconds have passed;
-//   4. phone notifications for chats that need a person.
+//   4. phone notifications for chats that need a person;
+//   5. numbers on the WhatsApp Business app: the one-time contacts / history copy, if still due (migration 166).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { cronOk, rpc } from "../_shared/ads_deno.ts";
 import { WA_BUILD } from "../_shared/wa.ts";
-import { logError, processRaw, pushAlerts, sendQueue } from "../_shared/wa_run.ts";
+import { logError, processRaw, pushAlerts, sendQueue, syncDue } from "../_shared/wa_run.ts";
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -31,6 +32,7 @@ Deno.serve(async (req) => {
       if (r.sent + r.failed < 20) break;
     }
     Object.assign(out, { sent, failed });
+    out.sync_requested = await syncDue().catch(async (e) => { await logError("sync_due", e); return 0; });
     out.alerts = await pushAlerts().catch(async (e) => { await logError("push", e); return 0; });
     return reply(200, out);
   } catch (e) {

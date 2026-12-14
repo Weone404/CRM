@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
-  buildMessage, classify, decide, describe, fill, graph, norm, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
+  buildMessage, classify, decide, describe, fill, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
   templatePayload, verifySignature, type Ctx, type Inbound, type Rule, type Step,
 } from "../../functions/_shared/wa.ts";
 
@@ -245,4 +245,52 @@ test("N01 phone alerts: one per event, grouped when many", () => {
   assert.equal(one[0].url, "/#/whatsapp/inbox?c=c1");
   assert.match(one[0].title, /Riya asked for free counselling/);
   assert.equal(pushesFor([1, 2, 3, 4, 5].map((i) => ({ id: i, kind: "handoff", name: `P${i}` }))).length, 1);
+});
+
+// ------------------------------------------------------------------ coexistence webhooks (migration 166)
+// Payload shapes from Meta's coexistence onboarding docs (history, smb_app_state_sync, smb_message_echoes, account_update).
+const wrap = (field: string, value: unknown) => ({ object: "whatsapp_business_account", entry: [{ id: "555000", changes: [{ field, value }] }] });
+const meta = { display_phone_number: "919355611996", phone_number_id: "777000111222" };
+
+test("phone-app echoes become outbound messages", () => {
+  const x = parseExtra(wrap("smb_message_echoes", { messaging_product: "whatsapp", metadata: meta, message_echoes: [
+    { from: "919355611996", to: "919700000002", id: "wamid.E1", timestamp: "1796000000", type: "text", text: { body: "Hello from the phone" } },
+    { from: "919355611996", to: "919700000002", id: "wamid.E2", timestamp: "1796000001", type: "image", image: { id: "m1", caption: "Fees chart" } },
+    { from: "919355611996", id: "wamid.bad" }] }));
+  assert.equal(x.echoes.length, 2);
+  assert.deepEqual([x.echoes[0].to, x.echoes[0].text, x.echoes[0].phone_number_id], ["919700000002", "Hello from the phone", "777000111222"]);
+  assert.equal(x.echoes[1].text, "Fees chart");
+  assert.equal(parseWebhook(wrap("smb_message_echoes", { metadata: meta, message_echoes: [{ id: "x", to: "1" }] })).messages.length, 0);
+});
+
+test("history chunks: threads, direction source, progress and the declined error", () => {
+  const x = parseExtra(wrap("history", { messaging_product: "whatsapp", metadata: meta, history: [{
+    metadata: { phase: 0, chunk_order: 1, progress: 55 },
+    threads: [{ id: "919700000003", context: { wa_id: "919700000003" }, messages: [
+      { from: "919700000003", id: "wamid.H1", timestamp: "1790000000", type: "text", text: { body: "Is CPL available?" }, history_context: { status: "READ" } },
+      { from: "919355611996", id: "wamid.H2", timestamp: "1790000100", type: "media_placeholder", history_context: { status: "DELIVERED" } }] }] }] }));
+  assert.equal(x.history.length, 1);
+  const h = x.history[0];
+  assert.deepEqual([h.progress, h.business_phone, h.threads[0].wa_id, h.threads[0].messages.length], [55, "919355611996", "919700000003", 2]);
+  assert.deepEqual([h.threads[0].messages[0].status, h.threads[0].messages[1].kind], ["read", "media_placeholder"]);
+  const d = parseExtra(wrap("history", { metadata: meta, history: [{ errors: [{ code: 2593109, title: "History sharing declined" }] }] }));
+  assert.match(d.history[0].error ?? "", /2593109/);
+});
+
+test("phone contacts and partner removed", () => {
+  const c = parseExtra(wrap("smb_app_state_sync", { metadata: meta, state_sync: [
+    { type: "contact", contact: { full_name: "Mr Sharma", first_name: "Sharma", phone_number: "919700000001" }, action: "add", metadata: { timestamp: "1" } },
+    { type: "other" }] }));
+  assert.deepEqual(c.contacts[0].items, [{ phone: "919700000001", name: "Mr Sharma", user_id: undefined, action: "add" }]);
+  const a = parseExtra(wrap("account_update", { event: "PARTNER_REMOVED", waba_info: { waba_id: "555000" },
+    disconnection_info: { reason: "ACCOUNT_DISCONNECTED", initiated_by: "USER" } }));
+  assert.deepEqual(a.accounts[0], { event: "PARTNER_REMOVED", waba_id: "555000", reason: "ACCOUNT_DISCONNECTED", initiated_by: "USER" });
+  const none = parseExtra(wrap("messages", { metadata: meta, messages: [{ id: "w", from: "1", type: "text", text: { body: "hi" } }] }));
+  assert.deepEqual([none.echoes.length, none.history.length, none.contacts.length, none.accounts.length], [0, 0, 0, 0]);
+});
+
+test("number alerts open Accounts", () => {
+  const p = pushesFor([{ id: 9, kind: "number_disconnected" }]);
+  assert.equal(p[0].url, "/#/whatsapp/accounts");
+  assert.match(pushesFor([{ id: 8, kind: "number_connected", detail: { phone: "+91 93556 11996" } }])[0].title, /93556 11996 connected/);
 });

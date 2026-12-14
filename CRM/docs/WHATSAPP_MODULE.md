@@ -72,12 +72,32 @@ Access: Admin, plus people granted in WhatsApp > Settings (Chats, or Chats + Man
    Free plan: 100,000 requests and 100,000 D1 row writes a day (about 30,000 WhatsApp events a day).
 4. **WhatsApp > Setup** in the CRM: steps a–k, each with "Check now". Then Settings > Live (Test mode first).
 
+## Accounts: connect a number that stays on the phone (migration 166)
+
+WhatsApp > Accounts > New: pick the company (We One Aviation or Book My Charter), tap **Connect WhatsApp**, finish Meta's
+window on the phone (scan the QR in the WhatsApp Business app, accept history sharing). Nothing else is manual.
+
+- Meta Embedded Signup v4 with `featureType: whatsapp_business_app_onboarding` (Coexistence). Facebook Login for Business
+  configuration (System-user token, never expires) id lives in `wa_settings.es_config_id` (Accounts > Meta sign-in settings).
+- wa-admin `connect`: code -> business token (`oauth/access_token`, code valid 30 s) stored as Vault `wa_token_<phone id>`,
+  `POST {waba}/subscribed_apps`, register only when the number is not on the app, saves the number as that company's,
+  asks `POST {phone id}/smb_app_data` for `smb_app_state_sync` then `history` (Meta allows each once, within 24 h;
+  wa-worker retries every 3 minutes until 23.5 h), submits that company's templates to the new account.
+- One number per company: sends use the number of the chat's company (`svc_wa_secrets(brand)`), the old shared token stays
+  the fallback. A company's templates go back to draft when its number moves to another WhatsApp account.
+- Webhook fields: messages, account_update, history, smb_app_state_sync, smb_message_echoes. Messages typed on the phone show
+  in the Inbox as "Phone" and put that chat in "Needs a person"; imported history and saved phone contacts never get the bot.
+  PARTNER_REMOVED (disconnected in the app) marks the number disconnected and sends a phone alert.
+- Coexistence limits (Meta): 20 messages/second per number; no groups, calls, catalog, labels or Channels through the API;
+  linked WhatsApp Web/desktop devices are logged out once at onboarding. Flying Star and Legal Group need new companies
+  (Phase 2: the brand list is aviation and charter today).
+
 ## Tests
 
 ```
 cd CRM/supabase/tests/wa
-PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 SQL checks incl. the down migration
-node --experimental-strip-types --test wa.test.ts                 # 28 engine / Meta / webhook checks
+PGHOST=... PGPORT=... PGUSER=postgres ./run.sh                    # 96 + 36 SQL checks incl. both down migrations
+node --experimental-strip-types --test wa.test.ts                 # 32 engine / Meta / webhook checks
 node ../../../tools/wa-gateway/test.mjs                           # 8 gateway checks
 # UI: phone 390 / tablet 820 / laptop 1440 in headless Chromium (79 checks, screenshots in /tmp/wa_ui_*.png)
 PGHOST=... PGPORT=... PGUSER=postgres PG_MODULE_DIR=<node_modules with pg> PLAYWRIGHT_DIR=<node_modules with playwright> ./ui/run_ui.sh
@@ -85,6 +105,7 @@ PGHOST=... PGPORT=... PGUSER=postgres PG_MODULE_DIR=<node_modules with pg> PLAYW
 
 ## Rollback
 
-Run `150_whatsapp_down.sql` (deletes WhatsApp chats and settings; Leads keep working exactly as before), delete the
+Accounts only: run `166_wa_connect_down.sql` (numbers, chats and the shared token keep working). Everything: run
+`166_wa_connect_down.sql` then `150_whatsapp_down.sql` (deletes WhatsApp chats and settings; Leads keep working exactly as before), delete the
 three functions in Supabase, and `npx wrangler delete` in `tools/wa-gateway`. To only stop messages: Settings > Pause
 everything (instant) or turn Live off.
