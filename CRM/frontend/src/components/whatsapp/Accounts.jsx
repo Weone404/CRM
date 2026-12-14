@@ -294,7 +294,9 @@ function OwnNumbers({ brand, onDone }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
-  const load = () => { setError(''); return admin('own_numbers').then((r) => setList(r.numbers || []), (e) => setError(e.message)); };
+  const [waba, setWaba] = useState('');
+  const [why, setWhy] = useState([]);
+  const load = () => { setError(''); return admin('own_numbers', { waba_id: waba || null }).then((r) => { setList(r.numbers || []); setWhy(r.why || []); }, (e) => setError(e.message)); };
   const use = (n) => admin('connect_own', { brand, waba_id: n.waba_id, phone_number_id: n.phone_number_id }).then((r) => { setResult(r); if (r.ok) onDone?.(); }, (e) => setError(e.message));
   return (
     <More title="Number is in your own Meta business? Use it directly">
@@ -302,8 +304,13 @@ function OwnNumbers({ brand, onDone }) {
         <p className="text-xs text-glass-secondary">Meta's window refuses numbers in the business that owns this app ("Go back and enter a different phone number"). Pick it here instead.
           If it is missing: Meta Business Settings &gt; System users &gt; CRM WApp &gt; Assign assets &gt; WhatsApp accounts &gt; tick it (Full control).</p>
         <ErrorBox error={error} />
-        {!list && <Btn ghost onClick={load} busyText="Asking Meta">Show my numbers</Btn>}
-        {list && !list.length && <div className="text-glass-secondary">No numbers found for the CRM system user.</div>}
+        <div className="flex flex-wrap gap-2">
+          <input className="glass-input flex-1 min-w-[200px] font-mono" inputMode="numeric" value={waba} onChange={(e) => setWaba(e.target.value.replace(/\D/g, ''))}
+            placeholder="WhatsApp account ID (optional, from WhatsApp Manager)" />
+          <Btn ghost onClick={load} busyText="Asking Meta">{list ? 'Look again' : 'Show my numbers'}</Btn>
+        </div>
+        {list && !list.length && <div className="text-glass-secondary">No numbers found. Paste the WhatsApp account ID of the number (WhatsApp Manager &gt; Overview, under the account name) and tap Look again.</div>}
+        {why.length > 0 && list && !list.length && <div className="text-xs text-glass-secondary">{why.join(' · ')}</div>}
         {list && list.map((n) => (
           <div key={n.phone_number_id} className="rounded-xl p-2.5 flex flex-wrap items-center gap-2" style={{ background: 'rgba(118,118,128,0.07)' }}>
             <div className="min-w-0 flex-1">

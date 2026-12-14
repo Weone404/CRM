@@ -171,21 +171,27 @@ async function syncTemplates(s: Secrets, brand: string | null = null): Promise<{
 }
 
 // Numbers in WhatsApp accounts the shared system-user token can manage (its granular scopes list the account ids).
-async function ownNumbers(): Promise<Json[]> {
+async function ownNumbers(extraWaba?: string | null, known: string[] = [], why?: string[]): Promise<Json[]> {
   const s = await secrets(true);
   if (!s.token || !s.app_id || !s.app_secret) throw new HttpError(422, "Save the App ID, App Secret and system user token in Settings > Advanced first");
   const dbg = await graph(fetchFn, s.version, `${s.app_id}|${s.app_secret}`, `debug_token?input_token=${encodeURIComponent(s.token)}`);
   if (!dbg.ok) throw new HttpError(422, `Meta could not read the system user token: ${dbg.message}`);
   const ids = new Set<string>();
-  for (const g of (dbg.data?.data?.granular_scopes ?? []) as Json[]) {
+  const scopes = (dbg.data?.data?.granular_scopes ?? []) as Json[];
+  for (const g of scopes) {
     if (String(g.scope).startsWith("whatsapp_business")) for (const t of g.target_ids ?? []) ids.add(String(t));
   }
+  // Meta leaves target_ids out for some system-user tokens: also try accounts the CRM already knows and one you paste.
+  for (const k of known) if (k) ids.add(k);
+  const pasted = String(extraWaba ?? "").replace(/\D/g, "");
+  if (pasted) ids.add(pasted);
+  why?.push(`Token permissions: ${scopes.map((g) => `${g.scope}${g.target_ids ? ` (${g.target_ids.length} accounts)` : ""}`).join(", ") || "none"}`);
   const out: Json[] = [];
   for (const waba of ids) {
     const w = await graph(fetchFn, s.version, s.token, `${waba}?fields=name`);
     const r = await graph(fetchFn, s.version, s.token,
       `${waba}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status,platform_type,code_verification_status`);
-    if (!r.ok) continue;
+    if (!r.ok) { why?.push(`Account ${waba}: ${r.message}`); continue; }
     for (const n of (r.data?.data ?? []) as Json[]) {
       const biz = await graph(fetchFn, s.version, s.token, `${n.id}?fields=is_on_biz_app`).catch(() => null);
       out.push({ waba_id: waba, waba_name: w.ok ? w.data?.name ?? null : null, phone_number_id: String(n.id),
@@ -344,14 +350,18 @@ Deno.serve(async (req) => {
       }
       case "own_numbers": {
         await needManage(req);
-        return json(req, 200, { numbers: await ownNumbers() });
+        const acc = await asUser(req, "api_wa_accounts") as Json;
+        const why: string[] = [];
+        const numbers = await ownNumbers(b.waba_id ?? null, ((acc?.accounts ?? []) as Json[]).map((a) => String(a.waba_id ?? "")), why);
+        return json(req, 200, { numbers, why });
       }
       case "connect_own": {
         await needManage(req);
         const me = await asUser(req, "api_wa_accounts") as Json;
         const brand = brandOf(b.brand);
         if (!brand) throw new HttpError(422, "Choose the profile first");
-        const pick = (await ownNumbers()).find((n) => n.phone_number_id === String(b.phone_number_id ?? "") && n.waba_id === String(b.waba_id ?? ""));
+        const known = ((me?.accounts ?? []) as Json[]).map((a) => String(a.waba_id ?? ""));
+        const pick = (await ownNumbers(b.waba_id ?? null, known)).find((n) => n.phone_number_id === String(b.phone_number_id ?? "") && n.waba_id === String(b.waba_id ?? ""));
         if (!pick) throw new HttpError(422, "That number is not in a WhatsApp account the CRM system user can manage. In Meta Business Settings > System users > CRM WApp > Assign assets, tick its WhatsApp account (Full control).");
         const base = await secrets(true);
         const steps: Json[] = [];
