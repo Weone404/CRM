@@ -5,6 +5,8 @@
 //                           { status: "created" | "duplicate", lead_id }
 // POST /crm-leads/charter   bookmycharter.in server only. Header: Authorization: Bearer <charter token>.
 //                           { status, lead_id, reference } or 422 { detail: { errors: {...} } }
+// POST /crm-leads/legal     legalgroup.in server only (migration 166). Header: Authorization: Bearer <legal token>.
+//                           { status: "created" | "duplicate", lead_id } or 422 { detail }
 // GET|POST /crm-leads/justdial/<secret>   JustDial lead push (migration 149). One secret link per JustDial listing, given to
 //                           the JustDial account manager. Fields come as a query string, form or JSON (leadid, name, mobile,
 //                           phone, email, category, city, area, ...). Always answers "RECEIVED" for a known link, so
@@ -65,6 +67,21 @@ async function charter(req: Request): Promise<Response> {
   return json(req, 200, d);
 }
 
+async function legal(req: Request): Promise<Response> {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: ok, error: tErr } = await db.rpc("svc_legal_token_ok", { token });
+  if (tErr) throw tErr;
+  if (ok === null) return json(req, 503, { detail: "Legal token is not configured" });
+  if (!ok) return json(req, 401, { detail: "Invalid legal token" });
+  let body: unknown;
+  try { body = await readJson(req); } catch { return json(req, 422, { detail: "Invalid JSON" }); }
+  const { data, error } = await db.rpc("svc_ingest_legal_lead", { payload: body });
+  if (error) throw error;
+  const d = data as Record<string, unknown>;
+  if (d.error) return json(req, 422, { detail: d.error });
+  return json(req, 200, d);
+}
+
 async function justdial(req: Request, token: string): Promise<Response> {
   const text = (body: string, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   if (!/^[0-9a-f]{64}$/.test(token)) return text("Unknown link", 404);
@@ -99,6 +116,7 @@ Deno.serve(async (req) => {
   try {
     if (req.method === "POST" && path === "/ingest") return await ingest(req);
     if (req.method === "POST" && path === "/charter") return await charter(req);
+    if (req.method === "POST" && path === "/legal") return await legal(req);
     const jd = /^\/justdial\/([^/]+)$/.exec(path);
     if (jd && (req.method === "GET" || req.method === "POST")) return await justdial(req, jd[1]);
     return json(req, 404, { detail: "Not found" });

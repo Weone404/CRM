@@ -1,4 +1,4 @@
-// Leads: one list for every source (website, JustDial, walk-in, Book My Charter, Meta, Google).
+// Leads: one list for every source (website, JustDial, walk-in, Book My Charter, Meta, Google, legalgroup.in).
 //   Pilot Training | Charter on top, four number tiles that filter the list, search, source chips, status chips.
 //   Every card shows one status line (what the lead is now and what happens next, red when overdue) with Call,
 //   WhatsApp and Open. Website/JustDial leads open the lead window (LeadDetail); Meta/Google leads open AdsLeadWindow.
@@ -75,7 +75,7 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
   const [q, setQ] = useState('');
   const [shown, setShown] = useState(PAGE);
   const [ad, setAd] = useState(null);   // { id, pipeline } of an open Meta/Google lead
-  const seg = segment === 'charter' ? 'charter' : 'aviation';
+  const seg = segment === 'charter' || segment === 'legal' ? segment : 'aviation';
   const status = route.params.status || LEGACY[route.params.filter] || 'active';
   const source = route.params.source || 'all';
   // Newest enquiry first by default, so cards stay in one steady order; "Due first" puts overdue and due-today on top.
@@ -123,7 +123,7 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
   return (
     <div className="space-y-4" data-testid="leads-hub">
       <div className="lh-seg" role="tablist" aria-label="Business">
-        {[['aviation', 'Pilot Training'], ['charter', 'Charter']].map(([k, l]) => (
+        {[['aviation', 'Pilot Training'], ['charter', 'Charter'], ['legal', 'Legal Group']].map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={seg === k} className="lh-seg-btn" onClick={() => setSegment(k)}>
             {l}<span className="lh-seg-n">{data ? segCount(k) : ''}</span>
           </button>
@@ -145,7 +145,7 @@ export default function LeadsHub({ leads, segment, setSegment, onOpenLead, onAdd
           <span className="sr-only">Search leads</span>
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, phone, city or course" data-testid="lh-search" />
         </label>
-        <button type="button" className="lh-btn lh-btn-primary" onClick={onAddQuery}><Icon name="plus" size={16} />{seg === 'charter' ? 'Add enquiry' : 'Add lead'}</button>
+        {seg !== 'legal' && <button type="button" className="lh-btn lh-btn-primary" onClick={onAddQuery}><Icon name="plus" size={16} />{seg === 'charter' ? 'Add enquiry' : 'Add lead'}</button>}
         <button type="button" className="lh-btn" onClick={() => { onSync?.(); reload(true); }} aria-label="Refresh"><Icon name="refresh" size={16} /><span className="hidden sm:inline">Refresh</span></button>
       </div>
 

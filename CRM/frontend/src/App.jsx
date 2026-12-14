@@ -112,7 +112,7 @@ export default function App() {
   // browser so a charter desk stays on Charter; falls back safely if storage
   // is unavailable.
   const [segment, setSegmentState] = useState(() => {
-    try { const v = localStorage.getItem('lead_segment'); return v === 'charter' ? v : USE_SUPABASE ? 'aviation' : v === 'meta' ? v : 'aviation'; } catch { return 'aviation'; }
+    try { const v = localStorage.getItem('lead_segment'); return v === 'charter' || v === 'legal' ? v : USE_SUPABASE ? 'aviation' : v === 'meta' ? v : 'aviation'; } catch { return 'aviation'; }
   });
   const setSegment = (value) => { setSegmentState(value); try { localStorage.setItem('lead_segment', value); } catch { /* ignore */ } };
   // #/leads?lead=<id> (e.g. "Open lead" in a WhatsApp chat) opens that lead once the list has it.
@@ -120,7 +120,7 @@ export default function App() {
     const want = route.tab === 'leads' ? route.params?.lead : null;
     if (!want || !leads.length) return;
     const l = leads.find((x) => x.id === want);
-    if (l) { if (l.segment === 'charter') setSegment('charter'); else if (segment === 'meta') setSegment('aviation'); openLead(l); }
+    if (l) { if (l.segment === 'charter' || l.segment === 'legal') setSegment(l.segment); else if (segment === 'meta' || segment === 'legal') setSegment('aviation'); openLead(l); }
     setParams({ lead: undefined });
   }, [route.tab, route.params?.lead, leads]); // eslint-disable-line react-hooks/exhaustive-deps
   const [showChangePassword, setShowChangePassword] = useState(false);
@@ -510,8 +510,8 @@ export default function App() {
         {activeTab === 'leads' && canAccessLeads && !leadsError && USE_SUPABASE && (
           <LeadsHub leads={leads} segment={segment} setSegment={setSegment} onOpenLead={openLead} onAddQuery={() => setShowAddQuery(true)}
             onSync={syncNow} refreshKey={`${leads.length}-${selectedLead ? 'open' : 'closed'}`} adsAccess={adsAccess}
-            footer={<div className="space-y-4 pt-2"><JustDialCard segment={segment === 'charter' ? 'charter' : 'aviation'} leads={leads} refreshKey={leads.length}
-              onOpenLead={(l) => openLead(l)} /><LeadSettingsCard /></div>} />
+            footer={<div className="space-y-4 pt-2">{segment !== 'legal' && <JustDialCard segment={segment === 'charter' ? 'charter' : 'aviation'} leads={leads} refreshKey={leads.length}
+              onOpenLead={(l) => openLead(l)} />}<LeadSettingsCard /></div>} />
         )}
         {activeTab === 'leads' && canAccessLeads && !leadsError && !USE_SUPABASE && (() => {
           const segTabs = canAccessAds ? [...SEGMENTS, { id: 'meta', label: 'Meta Leads', icon: '📣' }] : SEGMENTS;

@@ -122,7 +122,7 @@ export default function LeadList({ leads, onSelectLead, segment = 'aviation' }) 
                 )}
               </div>
               <div className="text-right shrink-0">
-                <span className={badgeClass(lead)}>{lead.status === 'closed' ? closureLabel(lead.closure_outcome)
+                <span className={badgeClass(lead)}>{lead.status === 'closed' ? closureLabel(lead.closure_outcome, lead.segment)
                   : lead.invalid_reason ? `Invalid · ${lead.invalid_reason === 'wrong_number' ? 'wrong number' : lead.invalid_reason === 'not_enquired' ? 'never enquired' : lead.invalid_reason}`
                   : lead.parked ? 'Unreachable' : lead.status}</span>
                 {isCharter && <div className="mt-1 text-xs font-mono text-glass-muted">{charterRef(lead.id)}</div>}
