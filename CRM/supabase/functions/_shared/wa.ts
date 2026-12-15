@@ -14,7 +14,7 @@
 import { safeEqual, verifySignature } from "./ads_meta.ts";
 export { safeEqual, verifySignature };
 
-export const WA_BUILD = "2026-12-15.wa7";
+export const WA_BUILD = "2026-12-15.wa8";
 
 // deno-lint-ignore no-explicit-any
 export type Json = Record<string, any>;
@@ -211,6 +211,7 @@ export function decide(ctx: Ctx, msg: Inbound, now = Date.now()): Decision {
     if (s.auto_next && depth < 4 && s.auto_next !== s.key) go(s.auto_next, depth + 1);
   }
   function handoff(text: string, reason: string, said?: string): void {
+    d.matched ??= reason;                  // e.g. "question after the flow": the AI may answer it from the Database first
     d.out.push({ type: "text", body: fill(text, vars) });
     d.patch.status = "human";
     d.events.push({ kind: "handoff", notify: true, detail: { reason, text: String(said ?? "").slice(0, 120) } });

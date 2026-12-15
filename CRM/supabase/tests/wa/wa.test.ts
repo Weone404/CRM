@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
-  aiAnswer, aiParse, aiPrompt, buildMessage, classify, decide, describe, enquiryRef, fill, mergeOut, placeholders, scrub, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
+  AI_WHEN, aiAnswer, aiParse, aiPrompt, buildMessage, classify, decide, describe, enquiryRef, fill, mergeOut, placeholders, scrub, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
   templatePayload, verifySignature, type Ctx, type Inbound, type Rule, type Step,
 } from "../../functions/_shared/wa.ts";
 
@@ -114,6 +114,9 @@ test("E12 first miss shows the options again, second miss goes to a person", () 
 test("E13 question after the flow ended goes straight to a person", () => {
   const d = decide(ctx({ current_step: "end" }), msg("Do you have hostel?"));
   assert.equal(d.patch.status, "human");
+  assert.ok(AI_WHEN.has(String(d.matched)), "the AI gets a chance to answer it from the Database first");
+  const d2 = decide(ctx({ current_step: "pcm", miss_count: 1 }), msg("what about the medical"));
+  assert.ok(AI_WHEN.has(String(d2.matched)));
 });
 test("E14 a person has taken over: the bot stays quiet and alerts them", () => {
   const d = decide(ctx({ status: "human" }), msg("hello?"));
