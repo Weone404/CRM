@@ -1,5 +1,5 @@
 // WhatsApp > Settings > Save money (migration 168): free nudge before the 24-hour window closes, invite-first by email,
-// the "Chat on WhatsApp" link for websites, and AI answers from your approved knowledge. Keys go straight to the Vault.
+// the "Chat on WhatsApp" link for websites. AI replies, the Database and AI keys live in each profile's Bot tab (172).
 import { useEffect, useState } from 'react';
 import Icon from '../icons';
 import { Switch } from '../ui/AppleControls';
@@ -12,12 +12,11 @@ export default function Savings() {
   const [f, setF] = useState(null);
   useEffect(() => { if (s) setF({ nudge_after_hours: s.nudge_after_hours, nudge_text: s.nudge_text, invite_wait_hours: s.invite_wait_hours,
     chat_text: s.chat_text, host: s.invite_mailbox?.host || '', username: s.invite_mailbox?.username || '', from_name: s.invite_mailbox?.from_name || 'We One Aviation',
-    invite_password: '', groq_key: '', gemini_key: '' }); }, [s]);
+    invite_password: '' }); }, [s]);
   if (err && !s) return <ErrorBox error={err} onRetry={reload} />;
   if (!s || !f) return <div className="glass-card p-6 text-center"><Spinner /></div>;
   const save = (p, msg = 'Saved') => run(rpc('api_wa_smart_save', { p }), msg).then(reload);
   const link = s.number ? `https://wa.me/${s.number}?text=${encodeURIComponent(f.chat_text)}` : '';
-  const providers = s.ai_providers || [];
 
   return (
     <section className="glass-card p-4 space-y-4" data-testid="wa-savings">
@@ -63,24 +62,7 @@ export default function Savings() {
         {link ? <CopyRow label="Link" value={link} /> : <div className="text-sm text-glass-secondary">Connect the We One Aviation number in Accounts to get the link.</div>}
       </div>
 
-      <Block title="AI answers from your knowledge" hint="When the bot does not understand, AI answers only from the facts below, in the student's language. Fees and anything not written below go to a counsellor."
-        on={s.ai_enabled} onToggle={(v) => save({ ai_enabled: v }, v ? 'AI answers on' : 'AI answers off')}>
-        <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Groq API key (used first)" hint={s.groq_saved ? 'Saved in the Vault. Paste a new one to replace it.' : 'console.groq.com > API Keys'}>
-            <input type="password" autoComplete="off" className="glass-input w-full" value={f.groq_key} onChange={(e) => setF({ ...f, groq_key: e.target.value })} placeholder={s.groq_saved ? '••••••••' : 'gsk_…'} />
-          </Field>
-          <Field label="Gemini API key (backup, optional)" hint="Only with a paid (billing on) key: Google uses free-tier messages to improve its products.">
-            <input type="password" autoComplete="off" className="glass-input w-full" value={f.gemini_key} onChange={(e) => setF({ ...f, gemini_key: e.target.value })} placeholder={s.gemini_saved ? '••••••••' : 'AIza…'} />
-          </Field>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={providers.includes('gemini')}
-            onChange={(e) => save({ ai_providers: e.target.checked ? ['groq', 'gemini'] : ['groq'] })} />Use Gemini when Groq is busy</label>
-          <Btn ghost onClick={() => save({ groq_key: f.groq_key, gemini_key: f.gemini_key }, 'Keys saved').then(() => setF((x) => ({ ...x, groq_key: '', gemini_key: '' })))}
-            disabled={!f.groq_key && !f.gemini_key}>Save keys</Btn>
-        </div>
-        <p className="text-xs text-glass-secondary">Add the facts the AI may use in each profile's <b>Flow &amp; AI</b> page.</p>
-      </Block>
+      <div className="text-sm text-glass-secondary">AI replies, the Database and AI keys are in each profile's <b>Bot</b> tab.</div>
     </section>
   );
 }

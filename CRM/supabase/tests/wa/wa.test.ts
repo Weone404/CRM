@@ -371,3 +371,13 @@ test("171: the AI says which answers it used; the prompt names the profile and n
   assert.equal(aiParse("Plain answer without a used line.", kb).text, "Plain answer without a used line.");
   assert.equal(aiAnswer("Hi there.\nUSED: K1"), "Hi there.");
 });
+
+test("172: the Database is read first; no USED line asked when there are no separate answers", () => {
+  const sys = aiPrompt([], "9355566991", "We One Aviation", "Ground classes are online and in Dwarka.");
+  assert.match(sys, /DATABASE:\nGround classes are online and in Dwarka\./);
+  assert.doesNotMatch(sys, /USED:/);
+  assert.doesNotMatch(sys, /KNOWLEDGE:/);
+  assert.match(sys, /no fake urgency/);
+  assert.ok(sys.indexOf("DATABASE:") > sys.indexOf("ONLY the facts"));
+  assert.equal(aiParse("Haan, online batch bhi hai.", []).text, "Haan, online batch bhi hai.");
+});

@@ -290,7 +290,7 @@ Deno.serve(async (req) => {
           if (ai.text) {
             d = { patch: { miss_count: 0 }, out: [{ type: "text", body: ai.text }], matched: "ai", events: [] };
           }
-          d.ai = { provider: ai.provider ?? null, why: ai.text ? null : ai.why, used: ai.used.map((k) => ({ id: k.id, title: k.title })) };
+          d.ai = { provider: ai.provider ?? null, model: ai.model ?? null, why: ai.text ? null : ai.why, used: ai.used.map((k) => ({ id: k.id, title: k.title })) };
         }
         d.out = mergeOut(d.out);
         return json(req, 200, d);

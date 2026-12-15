@@ -1,158 +1,109 @@
-// WhatsApp > Bot (migration 171): what the bot may answer, a test chat, and the questions it could not answer.
-//   Answers: question -> answer pairs, grouped by category. Drafts (from the website or a teammate) wait for Approve;
-//     only approved answers reach students. Each shows how often the bot used it.
-//   Test chat: type as a student (any language); you see the exact reply, which answers it came from, or "not answered".
-//     Nothing is sent. "Fix this reply" / "Teach the bot" saves the right answer at once.
-//   Unanswered: real students' questions the bot could not answer, most asked first. Answer one and the bot knows it.
-// Teaching from a real chat: the Inbox's "Teach bot" on a team reply (TeachSheet below).
-import { useEffect, useMemo, useRef, useState } from 'react';
+// WhatsApp > Bot (migrations 171-172). One screen:
+//   Database: everything the bot may tell students, in plain language. The AI reads it for every question the flow does
+//     not cover and replies short, warm and in the student's language. Save = live. Fees stay out (counsellors send them).
+//   Test chat: ask like a student; nothing is sent or charged. A wrong or missing answer: "Add the right answer".
+//   Questions the bot could not answer: from real chats, most asked first; answering one adds it to the Database.
+//   AI keys: up to 3 Groq and 2 Gemini keys, tried in order; all busy = a counsellor takes the chat.
+import { useEffect, useRef, useState } from 'react';
 import Icon from '../icons';
 import { modalProps } from '../ui/overlay';
 import { confirmDialog } from '../ui/dialogs';
+import { Switch } from '../ui/AppleControls';
 import { navigate } from '../../utils/route';
-import { admin, ago, Btn, Empty, ErrorBox, Field, Pill, rpc, run, Spinner, useLoad } from './kit';
+import { showToast } from '../../utils/toast';
+import { admin, ago, Btn, ErrorBox, Field, More, Pill, rpc, run, Spinner, useLoad } from './kit';
 
-export const CATEGORIES = ['Courses', 'Fees', 'Eligibility', 'DGCA exams', 'Medical', 'Location & timings', 'Admissions', 'General'];
-const TABS = [['answers', 'Answers'], ['test', 'Test chat'], ['unanswered', 'Unanswered']];
+const LIMIT = 20000, SOFT = 12000;
+const SLOT = { groq_key: 'Groq key 1 (main)', groq_key_2: 'Groq key 2', groq_key_3: 'Groq key 3', gemini_key: 'Gemini key 1', gemini_key_2: 'Gemini key 2' };
+const EXAMPLE = `Write the way you would explain it to a student, for example:
+
+Courses: DGCA ground classes, CPL flight training with partner flying schools, ATPL guidance.
+Eligibility: 12th with Physics and Maths (Arts/Commerce can add them through NIOS). Age 17 for PPL, 18 for CPL.
+Ground classes: Meteorology, Navigation, Air Regulations, Technical General. Classroom in Dwarka, online batches for other cities.
+Counselling: free, one-to-one, by phone or at the office.
+
+Leave fees out: our counsellor sends them in writing.`;
 
 export default function Bot({ manage, brand = 'aviation' }) {
-  const [d, reload, err] = useLoad(() => rpc('api_wa_knowledge', { p_brand: brand }), [brand]);
-  const [tab, setTab] = useState('answers');
-  const [teach, setTeach] = useState(null);
-  const items = d?.items || [];
-  const drafts = items.filter((k) => k.status === 'draft');
-  const ready = items.filter((k) => k.status === 'approved' && k.active);
-  const keyOk = d?.keys?.groq || d?.keys?.gemini;
-  const open = (init) => setTeach({ brand, category: 'General', status: 'approved', questions: [], ...init });
+  const [d, reload, err] = useLoad(() => rpc('api_wa_bot', { p_brand: brand }), [brand]);
+  const [add, setAdd] = useState(null);
+  const saved = (d?.keys || []).filter((k) => k.saved).length;
+  if (err && !d) return <div className="glass-card p-4"><ErrorBox error={err} onRetry={reload} /></div>;
+  if (!d) return <div className="glass-card p-8 text-center"><Spinner /></div>;
 
   return (
     <div className="space-y-4">
       <section className="glass-card p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <span className="h-11 w-11 rounded-2xl inline-flex items-center justify-center text-white shrink-0" style={{ background: 'linear-gradient(160deg,#5AC8FA,#007AFF)' }}><Icon name="sparkles" size={22} /></span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-bold text-glass-primary">Bot answers</h2>
-            <div className="text-sm text-glass-secondary">The bot answers only from approved answers. Anything else goes to your team.</div>
+          <div className="min-w-[200px] flex-1">
+            <h2 className="text-lg font-bold text-glass-primary">Bot</h2>
+            <div className="text-sm text-glass-secondary">When a student asks something the flow does not cover, the AI answers from your Database. Not in the Database: a counsellor takes the chat.</div>
           </div>
-          {manage && <Btn onClick={() => open({})}><Icon name="plus" size={15} />Add answer</Btn>}
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Pill tone={d?.ai_enabled ? 'green' : 'gray'}>{d?.ai_enabled ? 'AI replies on' : 'AI replies off'}</Pill>
-          <Pill tone={keyOk ? 'green' : 'red'}>{keyOk ? 'AI key saved' : 'AI key missing'}</Pill>
-          <Pill tone="blue">{ready.length} approved</Pill>
-          {drafts.length > 0 && <Pill tone="orange">{drafts.length} waiting for approval</Pill>}
-          {d?.unanswered > 0 && <Pill tone="red">{d.unanswered} unanswered</Pill>}
-        </div>
-        {d && (!keyOk || !d.ai_enabled) && (
-          <div className="rounded-xl p-3 text-sm flex flex-wrap items-center gap-2" style={{ background: 'rgba(0,122,255,0.07)' }}>
-            <Icon name="alert" size={16} />
-            <span className="flex-1 min-w-[200px]">{!keyOk ? 'Add a free Groq key once (console.groq.com > API Keys), then switch AI replies on.' : 'AI replies are off: students get the flow and your team only. The test chat still works.'}</span>
-            {manage && <Btn ghost onClick={() => navigate('whatsapp', 'settings', { b: brand })}>Open Settings</Btn>}
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold">{d.ai_enabled ? 'AI replies on' : 'AI replies off'}</span>
+            <Switch on={!!d.ai_enabled} label="AI replies" disabled={!manage}
+              onChange={(v) => {
+                if (v && !saved) { showToast('Add an AI key first (AI keys, below)', 'error'); return; }
+                run(rpc('api_wa_smart_save', { p: { ai_enabled: v } }), v ? 'AI replies on' : 'AI replies off').then(reload);
+              }} />
           </div>
-        )}
-        <ErrorBox error={err} onRetry={reload} />
+        </div>
+        <More title={`AI keys · ${saved ? `${saved} saved` : 'none yet'}`} defaultOpen={!saved}>
+          <Keys keys={d.keys || []} manage={manage} reload={reload} />
+        </More>
       </section>
 
-      <div className="flex gap-1.5 overflow-x-auto no-scrollbar" role="tablist">
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-            className="px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap"
-            style={tab === id ? { background: '#007AFF', color: '#fff' } : { background: 'rgba(118,118,128,0.12)', color: '#3C3C43' }}>
-            {label}{id === 'unanswered' && d?.unanswered ? ` (${d.unanswered})` : id === 'answers' && drafts.length ? ` (${drafts.length} new)` : ''}
-          </button>
-        ))}
+      <div className="grid xl:grid-cols-2 gap-4 items-start">
+        <Database d={d} brand={brand} manage={manage} reload={reload} />
+        <TestChat brand={brand} manage={manage} onAdd={setAdd} />
       </div>
 
-      {tab === 'answers' && <Answers items={items} loading={!d} manage={manage} reload={reload} onEdit={open} />}
-      {tab === 'test' && <TestChat brand={brand} manage={manage} hasDrafts={drafts.length > 0} onTeach={open} />}
-      {tab === 'unanswered' && <Unanswered brand={brand} manage={manage} onAnswer={open} reloadTop={reload} />}
+      <Unanswered brand={brand} manage={manage} count={d.unanswered} onAnswer={setAdd} />
 
-      {teach && <TeachSheet init={teach} onClose={() => setTeach(null)} onSaved={() => { setTeach(null); reload(); }} />}
+      {add && <AddAnswer init={{ brand, ...add }} onClose={() => setAdd(null)} onSaved={() => { const after = add._after; setAdd(null); reload(); after?.(); }} />}
     </div>
   );
 }
 
-// ---------------------------------------------------------------- answers
-function Answers({ items, loading, manage, reload, onEdit }) {
-  const [q, setQ] = useState('');
-  const [cat, setCat] = useState('');
-  const cats = useMemo(() => [...new Set(items.map((k) => k.category))].sort(), [items]);
-  const s = q.trim().toLowerCase();
-  const shown = items.filter((k) => (!cat || k.category === cat)
-    && (!s || `${k.title} ${k.content} ${(k.questions || []).join(' ')}`.toLowerCase().includes(s)));
-  const drafts = items.filter((k) => k.status === 'draft');
-  const groups = useMemo(() => {
-    const m = new Map();
-    for (const k of shown) { if (!m.has(k.category)) m.set(k.category, []); m.get(k.category).push(k); }
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [shown]);
-
-  if (loading) return <div className="glass-card p-8 text-center"><Spinner /></div>;
+// ---------------------------------------------------------------- the Database box
+function Database({ d, brand, manage, reload }) {
+  const [text, setText] = useState(d.database || '');
+  const [base, setBase] = useState(d.database || '');
+  // Saved elsewhere (an answer added below): show it, unless you are in the middle of typing.
+  useEffect(() => { if (text === base) { setText(d.database || ''); setBase(d.database || ''); } }, [d.database]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = text !== base;
+  const n = text.length;
+  const save = () => run(rpc('api_wa_bot_save', { p_brand: brand, p_text: text }), 'Saved. The bot uses it now.')
+    .then((r) => { if (r) { setBase(text.trim()); setText(text.trim()); reload(); } });
   return (
-    <section className="glass-card p-4 space-y-3">
-      {drafts.length > 0 && manage && (
-        <div className="rounded-xl p-3 flex flex-wrap items-center gap-2" style={{ background: 'rgba(255,149,0,0.10)' }}>
-          <span className="text-sm flex-1 min-w-[200px]"><b>{drafts.length} new answer{drafts.length > 1 ? 's' : ''}</b> waiting. Read each one; the bot uses them only after you approve.</span>
-          <Btn tone="#FF9500" onClick={async () => {
-            if (await confirmDialog(`Approve all ${drafts.length}?`, { message: 'Only if you have read them: the bot will start using them at once.', confirmText: 'Approve all' })) {
-              await run(rpc('api_wa_knowledge_approve', { p_ids: drafts.map((k) => k.id) }), 'Approved'); reload();
-            }
-          }}>Approve all</Btn>
+    <section className="glass-card p-4 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="font-semibold text-glass-primary">Database</h3>
+          <div className="text-xs text-glass-secondary">{d.saved_at ? `Saved ${ago(d.saved_at)}${d.saved_by ? ` by ${d.saved_by}` : ''}` : 'Not saved yet'} · only true, current facts</div>
         </div>
-      )}
-      <div className="flex flex-col sm:flex-row gap-2">
-        <div className="relative flex-1">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-glass-secondary"><Icon name="search" size={16} /></span>
-          <input className="glass-input w-full pl-9" placeholder="Search answers" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search answers" />
-        </div>
-        <select className="glass-input sm:w-56" value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Category">
-          <option value="">All categories</option>
-          {cats.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
+        {manage && <Btn disabled={!dirty || n > LIMIT} onClick={save}>{dirty ? 'Save' : 'Saved'}</Btn>}
       </div>
-      {!items.length && <Empty icon="sparkles" title="No answers yet">Add what students ask most: courses, eligibility, duration, medical, location, timings. Or use the test chat: ask a question and teach the right answer.</Empty>}
-      {items.length > 0 && !shown.length && <Empty icon="search" title="Nothing matches">Try other words.</Empty>}
-      {groups.map(([g, list]) => (
-        <div key={g} className="space-y-1.5">
-          <div className="text-xs font-bold uppercase tracking-wide text-glass-secondary pt-1">{g} · {list.length}</div>
-          <ul className="space-y-1.5">
-            {list.map((k) => (
-              <li key={k.id} className="rounded-xl p-3 flex items-start gap-3" style={{ background: k.status === 'draft' ? 'rgba(255,149,0,0.07)' : 'rgba(255,255,255,0.6)', opacity: k.active ? 1 : 0.55 }}>
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-sm text-glass-primary">{k.title}</div>
-                  <div className="text-sm text-glass-secondary whitespace-pre-wrap line-clamp-3">{k.content}</div>
-                  <div className="flex flex-wrap gap-1 mt-1.5">
-                    {k.status === 'draft' && <Pill tone="orange">Waiting for approval</Pill>}
-                    {!k.active && <Pill>Not in use</Pill>}
-                    {k.source === 'website' && <Pill tone="purple">From website</Pill>}
-                    {k.source === 'inbox' && <Pill tone="blue">Taught from a chat</Pill>}
-                    {(k.questions || []).length > 0 && <Pill>{k.questions.length} other way{k.questions.length > 1 ? 's' : ''} to ask</Pill>}
-                    {k.used_count > 0 && <Pill tone="green">Used {k.used_count}× · {ago(k.last_used_at)}</Pill>}
-                  </div>
-                </div>
-                {manage && (
-                  <div className="flex flex-col sm:flex-row gap-1.5 shrink-0">
-                    {k.status === 'draft' && <Btn tone="#34C759" onClick={() => run(rpc('api_wa_knowledge_approve', { p_ids: [k.id] }), 'Approved').then(reload)}>Approve</Btn>}
-                    <Btn ghost onClick={() => onEdit({ ...k })}>Edit</Btn>
-                    <button type="button" aria-label={`Delete ${k.title}`} className="h-9 w-9 inline-flex items-center justify-center rounded-full text-glass-secondary" onClick={async () => {
-                      if (await confirmDialog(`Delete "${k.title}"?`, { message: 'The bot stops using it at once.', danger: true })) run(rpc('api_wa_knowledge_delete', { p_id: k.id }), 'Deleted').then(reload);
-                    }}><Icon name="trash" size={15} /></button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+      <textarea className="glass-input w-full text-[14px] leading-relaxed min-h-[420px]" value={text} readOnly={!manage} maxLength={LIMIT}
+        onChange={(e) => setText(e.target.value)} placeholder={EXAMPLE} aria-label="Database" />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className={n > SOFT ? 'font-semibold' : 'text-glass-secondary'} style={n > SOFT ? { color: '#B25E00' } : undefined}>
+          {n.toLocaleString('en-IN')} / {LIMIT.toLocaleString('en-IN')} characters{n > SOFT ? ' · long: on the free Groq plan, shorter is faster and lasts longer' : ''}
+        </span>
+        {dirty && <span className="font-semibold" style={{ color: '#B25E00' }}>Not saved yet</span>}
+      </div>
     </section>
   );
 }
 
 // ---------------------------------------------------------------- test chat
-function TestChat({ brand, manage, hasDrafts, onTeach }) {
+const WHY = { no_key: 'No AI key saved: add one above', no_knowledge: 'The Database is empty',
+  no_answer: 'Not in the Database: a counsellor takes this chat', error: 'AI keys busy or out of quota: a counsellor takes this chat' };
+
+function TestChat({ brand, manage, onAdd }) {
   const [log, setLog] = useState([]);
-    const [text, setText] = useState('');
-  const [drafts, setDrafts] = useState(false);
+  const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const box = useRef(null);
   useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [log]);
@@ -161,38 +112,31 @@ function TestChat({ brand, manage, hasDrafts, onTeach }) {
     setBusy(true);
     setLog((l) => [...l, { who: 'you', body: t }]);
     try {
-      const d = await admin('simulate', { brand, ask: true, text: t, drafts });
-      const replies = (d.out || []).map((o) => o.body || o.caption || '').filter(Boolean);
-      setLog((l) => [...l, { who: 'bot', body: replies.join('\n\n') || '(no reply)', q: t, ai: d.ai || null, matched: d.matched }]);
+      const d = await admin('simulate', { brand, ask: true, text: t });
+      const body = (d.out || []).map((o) => o.body || o.caption || '').filter(Boolean).join('\n\n') || '(no reply)';
+      setLog((l) => [...l, { who: 'bot', body, q: t, ai: d.matched === 'ai', why: d.ai?.why || null, model: d.ai?.model || '', flow: !d.ai }]);
     } catch (e) { setLog((l) => [...l, { who: 'sys', body: e.message }]); }
     finally { setBusy(false); }
   };
-  const why = { no_key: 'No AI key saved yet, so only the flow answered. Add the Groq key in Settings.', no_knowledge: 'No approved answers yet.',
-    no_answer: 'Not in your answers, so a counsellor would take this chat.', error: 'The AI service did not answer (limit or network). A counsellor would take this chat.' };
-
   return (
-    <section className="glass-card p-4 space-y-2 max-w-3xl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><h3 className="font-semibold text-glass-primary">Ask like a student</h3><div className="text-xs text-glass-secondary">English, Hindi or Hinglish. Nothing is sent to WhatsApp and nothing is charged.</div></div>
-        <div className="flex items-center gap-3">
-          {hasDrafts && <label className="inline-flex items-center gap-1.5 text-xs font-semibold"><input type="checkbox" checked={drafts} onChange={(e) => setDrafts(e.target.checked)} />Include drafts</label>}
-          <button type="button" className="text-sm font-semibold" style={{ color: '#007AFF' }} onClick={() => setLog([])}>Clear</button>
-        </div>
+    <section className="glass-card p-4 space-y-2 xl:sticky xl:top-20">
+      <div className="flex items-center justify-between gap-2">
+        <div><h3 className="font-semibold text-glass-primary">Test chat</h3><div className="text-xs text-glass-secondary">Ask like a student, in any language. Nothing is sent or charged.</div></div>
+        {log.length > 0 && <button type="button" className="text-sm font-semibold" style={{ color: '#007AFF' }} onClick={() => setLog([])}>Clear</button>}
       </div>
-      <div ref={box} className="rounded-2xl p-3 space-y-2 h-[52vh] min-h-[300px] overflow-y-auto" style={{ background: 'rgba(118,118,128,0.07)' }}>
-        {!log.length && <div className="text-sm text-glass-secondary p-2">Try “CPL ke liye kya qualification chahiye?”, “Do you have hostel?” or “What is the duration of the course?”.</div>}
+      <div ref={box} className="rounded-2xl p-3 space-y-2 h-[420px] overflow-y-auto" style={{ background: 'rgba(118,118,128,0.07)' }}>
+        {!log.length && <div className="text-sm text-glass-secondary p-2">Try “CPL ke liye kya qualification chahiye?”, “Do you have online classes?” or “Hostel milega?”.</div>}
         {log.map((m, i) => (m.who === 'sys' ? <div key={i} className="text-center text-xs font-semibold" style={{ color: '#C4291F' }}>{m.body}</div> : (
           <div key={i} className={`flex ${m.who === 'you' ? 'justify-start' : 'justify-end'}`}>
-            <div className="max-w-[88%] space-y-1">
+            <div className="max-w-[90%] space-y-1">
               <div className="rounded-2xl px-3 py-2 text-[14px] whitespace-pre-wrap shadow-sm" style={{ background: m.who === 'you' ? '#fff' : '#DCF8C6' }}>{m.body}</div>
               {m.who === 'bot' && (
-                <div className="flex flex-wrap items-center justify-end gap-1">
-                  {m.matched === 'ai' && (m.ai?.used || []).map((k) => <Pill key={k.id} tone="green">From: {k.title}</Pill>)}
-                  {m.matched === 'ai' && !(m.ai?.used || []).length && <Pill tone="green">AI answer</Pill>}
-                  {m.matched !== 'ai' && m.ai?.why && <Pill tone="orange">{why[m.ai.why] || 'Not answered'}</Pill>}
-                  {m.matched !== 'ai' && !m.ai && <Pill>From the flow</Pill>}
-                  {manage && m.matched === 'ai' && <button type="button" className="text-xs font-semibold" style={{ color: '#007AFF' }} onClick={() => onTeach({ title: m.q, content: m.body, source: 'test' })}>Fix this reply</button>}
-                  {manage && m.matched !== 'ai' && m.ai && <Btn onClick={() => onTeach({ title: m.q, content: '', source: 'test' })}>Teach the bot</Btn>}
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                  {m.ai && <Pill tone="green" title={m.model}>From your Database</Pill>}
+                  {!m.ai && m.why && <Pill tone="orange">{WHY[m.why] || 'Not answered'}</Pill>}
+                  {m.flow && <Pill>Your flow or rules answered</Pill>}
+                  {manage && !m.flow && <button type="button" className="text-xs font-semibold" style={{ color: '#007AFF' }}
+                    onClick={() => onAdd({ question: m.q, answer: m.ai ? m.body : '' })}>{m.ai ? 'Improve this answer' : 'Add the right answer'}</button>}
                 </div>
               )}
             </div>
@@ -208,16 +152,15 @@ function TestChat({ brand, manage, hasDrafts, onTeach }) {
   );
 }
 
-// ---------------------------------------------------------------- unanswered
-function Unanswered({ brand, manage, onAnswer, reloadTop }) {
-  const [list, reload, err] = useLoad(() => rpc('api_wa_unanswered', { p_brand: brand }), [brand]);
-  const again = () => { reload(); reloadTop(); };
+// ---------------------------------------------------------------- questions it could not answer
+function Unanswered({ brand, manage, count, onAnswer }) {
+  const [list, reload, err] = useLoad(() => rpc('api_wa_unanswered', { p_brand: brand }), [brand, count]);
+  if (!list?.length && !err) return null;
   return (
     <section className="glass-card p-4 space-y-2">
-      <div className="text-sm text-glass-secondary">Real questions the bot could not answer, most asked first. Answer the top few each week and the bot gets better fast.</div>
+      <div><h3 className="font-semibold text-glass-primary">Questions the bot could not answer ({list?.length || 0})</h3>
+        <div className="text-xs text-glass-secondary">From real chats, most asked first. Answer the top few each week and the bot gets better fast.</div></div>
       <ErrorBox error={err} onRetry={reload} />
-      {!list && !err && <div className="p-6 text-center"><Spinner /></div>}
-      {list && !list.length && <Empty icon="checkCircle" title="Nothing waiting">Every question so far had an answer.</Empty>}
       <ul className="space-y-1.5">
         {(list || []).map((u) => (
           <li key={u.id} className="rounded-xl p-3 flex flex-wrap items-center gap-2" style={{ background: 'rgba(255,255,255,0.6)' }}>
@@ -226,8 +169,8 @@ function Unanswered({ brand, manage, onAnswer, reloadTop }) {
               <div className="text-xs text-glass-secondary">Asked {u.asked}× · last {ago(u.last_at)}</div>
             </div>
             {u.conversation_id && <Btn ghost onClick={() => navigate('whatsapp', 'inbox', { b: brand, c: u.conversation_id })}>Open chat</Btn>}
-            {manage && <Btn onClick={() => onAnswer({ title: u.question, content: '', source: 'inbox', unanswered_id: u.id, _after: again })}>Answer</Btn>}
-            {manage && <Btn ghost onClick={() => run(rpc('api_wa_unanswered_set', { p_id: u.id, p_state: 'ignored' }), 'Hidden').then(again)}>Ignore</Btn>}
+            {manage && <Btn onClick={() => onAnswer({ question: u.question, answer: '', unanswered_id: u.id, _after: reload })}>Answer</Btn>}
+            {manage && <Btn ghost onClick={() => run(rpc('api_wa_unanswered_set', { p_id: u.id, p_state: 'ignored' }), 'Hidden').then(reload)}>Ignore</Btn>}
           </li>
         ))}
       </ul>
@@ -235,45 +178,55 @@ function Unanswered({ brand, manage, onAnswer, reloadTop }) {
   );
 }
 
-// ---------------------------------------------------------------- the teach / edit window
-// init: {id?, brand, title (the question), content (the answer), category, questions[], status, source, unanswered_id?}
-export function TeachSheet({ init, onClose, onSaved }) {
-  const [f, setF] = useState({ ...init, other: (init.questions || []).join('\n') });
-  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
-  const custom = f.category && !CATEGORIES.includes(f.category);
-  const save = async () => {
-    const p = { id: f.id, brand: f.brand, title: f.title, content: f.content, category: f.category || 'General',
-      status: f.status === 'draft' ? 'draft' : 'approved', source: f.source || 'team', active: f.active !== false,
-      questions: String(f.other || '').split('\n').map((x) => x.trim()).filter(Boolean), unanswered_id: f.unanswered_id };
-    const r = await run(rpc('api_wa_knowledge_save', { p }), p.status === 'approved' ? 'Saved. The bot knows this now.' : 'Saved as a draft');
-    if (r !== undefined && r !== null) { init._after?.(); onSaved?.(); }
-  };
+// ---------------------------------------------------------------- AI keys
+function Keys({ keys, manage, reload }) {
+  const [val, setVal] = useState({});
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-glass-secondary">Tried in this order: each Groq key on the main model, then on a lighter Groq model, then Gemini. If all are busy, a counsellor takes the chat. Groq counts limits per Groq account, so a second key from the same account adds no capacity. Keys go straight to the Vault; only “saved” is ever shown.</p>
+      <ul className="space-y-1.5">
+        {keys.map((k) => (
+          <li key={k.slot} className="rounded-xl p-2.5 flex flex-wrap items-center gap-2" style={{ background: 'rgba(255,255,255,0.6)' }}>
+            <div className="w-36 shrink-0"><div className="text-sm font-semibold">{SLOT[k.slot] || k.slot}</div>{k.label && <div className="text-xs text-glass-secondary truncate">{k.label}</div>}</div>
+            {k.saved ? <Pill tone="green">Saved</Pill> : <Pill>Empty</Pill>}
+            {manage && <>
+              <input type="password" autoComplete="off" className="glass-input flex-1 min-w-[160px] py-1.5 text-sm" placeholder={k.provider === 'groq' ? 'gsk_…' : 'AIza…'}
+                value={val[k.slot] || ''} onChange={(e) => setVal({ ...val, [k.slot]: e.target.value })} aria-label={`${SLOT[k.slot]} value`} />
+              <Btn ghost disabled={!(val[k.slot] || '').trim()} onClick={() => run(rpc('api_wa_ai_key_save', { p_slot: k.slot, p_value: val[k.slot], p_label: null }), 'Key saved')
+                .then((r) => { if (r) { setVal({ ...val, [k.slot]: '' }); reload(); } })}>{k.saved ? 'Replace' : 'Save'}</Btn>
+              {k.saved && <button type="button" aria-label={`Remove ${SLOT[k.slot]}`} className="h-9 w-9 inline-flex items-center justify-center rounded-full text-glass-secondary" onClick={async () => {
+                if (await confirmDialog(`Remove ${SLOT[k.slot]}?`, { message: 'The bot stops using it at once.', danger: true })) run(rpc('api_wa_ai_key_remove', { p_slot: k.slot }), 'Removed').then(reload);
+              }}><Icon name="trash" size={15} /></button>}
+            </>}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-glass-secondary">Groq: console.groq.com → API Keys (free). Gemini: use a key with billing on; Google uses free-tier messages to improve its products.</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- add an answer to the Database
+// init: {brand, question, answer, unanswered_id?}
+export function AddAnswer({ init, onClose, onSaved }) {
+  const [q, setQ] = useState(init.question || '');
+  const [a, setA] = useState(init.answer || '');
+  const save = () => run(rpc('api_wa_bot_add', { p_brand: init.brand, p_question: q, p_answer: a, p_unanswered_id: init.unanswered_id ?? null }),
+    'Added to the Database. The bot knows it now.').then((r) => { if (r) onSaved?.(); });
   return (
     <div className="fixed inset-0 glass-overlay flex items-center justify-center p-4 z-50 overflow-y-auto" {...modalProps(onClose, { guard: true })}>
-      <div className="glass-strong max-w-lg w-full p-6 my-8 max-h-[90vh] overflow-y-auto animate-glass-in space-y-3" role="dialog" aria-modal="true" aria-label="Bot answer">
+      <div className="glass-strong max-w-lg w-full p-6 my-8 max-h-[90vh] overflow-y-auto animate-glass-in space-y-3" role="dialog" aria-modal="true" aria-label="Add to the Database">
         <div className="flex justify-between items-start gap-3">
-          <div><h2 className="text-xl font-bold text-glass-primary">{f.id ? 'Edit answer' : 'Teach the bot'}</h2>
-            <div className="text-sm text-glass-secondary">Write it as you would reply on WhatsApp. Only facts that are true today.</div></div>
+          <div><h2 className="text-xl font-bold text-glass-primary">Add to the Database</h2>
+            <div className="text-sm text-glass-secondary">It goes at the end of the Database. Only facts that are true today.</div></div>
           <button type="button" className="glass-btn-ghost p-2 shrink-0" aria-label="Close" onClick={onClose}><Icon name="close" size={16} /></button>
         </div>
-        <Field label="Question students ask"><input className="glass-input w-full" value={f.title || ''} maxLength={120} onChange={(e) => set('title', e.target.value)} placeholder="What is the eligibility for CPL?" /></Field>
-        <Field label="Answer" hint="1 to 3 short sentences work best. The bot replies in the student's language by itself.">
-          <textarea rows={5} className="glass-input w-full" value={f.content || ''} maxLength={4000} onChange={(e) => set('content', e.target.value)} autoFocus={!!f.title} />
+        <Field label="What they asked"><input className="glass-input w-full" value={q} maxLength={300} onChange={(e) => setQ(e.target.value)} /></Field>
+        <Field label="The right answer" hint="Plain facts. The bot words it warmly and in the student's language by itself.">
+          <textarea rows={5} className="glass-input w-full" value={a} maxLength={4000} onChange={(e) => setA(e.target.value)} autoFocus />
         </Field>
-        <Field label="Other ways they ask it (optional, one per line)">
-          <textarea rows={2} className="glass-input w-full" value={f.other || ''} onChange={(e) => set('other', e.target.value)} placeholder={'CPL ke liye kya chahiye\nwho can become a pilot'} />
-        </Field>
-        <Field label="Category">
-          <select className="glass-input w-full" value={custom ? '__other' : (f.category || 'General')} onChange={(e) => set('category', e.target.value === '__other' ? '' : e.target.value)}>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            <option value="__other">Other…</option>
-          </select>
-        </Field>
-        {(custom || f.category === '') && <input className="glass-input w-full" placeholder="Category name" maxLength={40} value={f.category || ''} onChange={(e) => set('category', e.target.value)} />}
-        <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.status !== 'draft'} onChange={(e) => set('status', e.target.checked ? 'approved' : 'draft')} />
-          <span><b>Approved</b>: the bot can use it with students now. Untick to keep it as a draft.</span></label>
         <div className="flex gap-2 pt-1">
-          <Btn onClick={save} disabled={!String(f.title || '').trim() || String(f.title).trim().length < 2 || !String(f.content || '').trim() || String(f.content).trim().length < 2}>Save answer</Btn>
+          <Btn onClick={save} disabled={a.trim().length < 2}>Add</Btn>
           <Btn ghost onClick={onClose}>Cancel</Btn>
         </div>
       </div>

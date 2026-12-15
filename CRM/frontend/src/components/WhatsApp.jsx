@@ -1,6 +1,6 @@
 // Growth > WhatsApp (migrations 150, 166-169). Opens on the profiles (We One Aviation, Book My Charter, + Add).
 // A profile without a number shows only "Connect WhatsApp". A connected profile shows a short checklist until it is
-// ready (payment method, templates, go live), then its own Inbox, Contacts, Flow & AI, Bot answers, Templates, Insights,
+// ready (payment method, templates, go live), then its own Inbox, Contacts, Flow & AI, Bot, Templates, Insights,
 // Settings.
 // Address: #/whatsapp/<section>?b=<profile>&c=<chat id>. Links without a profile (phone alerts, lead window) still
 // open the chat, across all profiles.
@@ -106,7 +106,7 @@ function ProfileSpace({ p, d, reload, manage, access, section, params }) {
     { id: 'inbox', label: 'Inbox', icon: 'inbox', count: p?.needs_human || 0 },
     { id: 'contacts', label: 'Contacts', icon: 'leads' },
     { id: 'flow', label: 'Flow & AI', icon: 'zap' },
-    { id: 'bot', label: 'Bot answers', icon: 'sparkles' },
+    { id: 'bot', label: 'Bot', icon: 'sparkles' },
     { id: 'templates', label: 'Templates', icon: 'form', count: p ? (p.templates?.rejected || 0) : 0 },
     { id: 'insights', label: 'Insights', icon: 'chart' },
     manage && { id: 'settings', label: 'Settings', icon: 'settings' },

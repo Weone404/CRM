@@ -133,11 +133,15 @@ async function saveMedia(m: Inbound, conv: string) {
 }
 
 // ------------------------------------------------------------------ AI replies (Groq first; Gemini only if you add it)
-type AiCfg = { enabled: boolean; providers: string[]; models: Record<string, string>; keys: Record<string, string | null>;
-  counsellor_phone: string; brand_name?: string; knowledge: Knowledge[] };
-export type AiResult = { text: string | null; provider?: string; used: Knowledge[]; why?: "off" | "no_knowledge" | "no_key" | "no_answer" | "error" };
+type AiLink = { slot: string; provider: string; model: string; key: string };
+type AiCfg = { enabled: boolean; providers: string[]; models: Record<string, string>; keys: Record<string, string | null>; chain?: AiLink[];
+  counsellor_phone: string; brand_name?: string; database?: string; knowledge: Knowledge[] };
+export type AiResult = { text: string | null; provider?: string; model?: string; used: Knowledge[]; tried?: number;
+  why?: "off" | "no_knowledge" | "no_key" | "no_answer" | "error" };
 const aiCache = new Map<string, { at: number; c: AiCfg }>();
-// opts.test: the WhatsApp page's test chat (works while AI replies are off, may include drafts, never cached).
+// Tries each saved key in order (172): every Groq key on the main model, then on the lighter model, then Gemini.
+// A busy or out-of-quota key moves on to the next; "not in your Database" stops at once (a counsellor takes it).
+// opts.test: the Bot page's test chat (works while AI replies are off, may include drafts, never cached).
 export async function aiReply(brand: string, text: string, opts: { test?: boolean; drafts?: boolean } = {}): Promise<AiResult> {
   const ck = `${brand}|${opts.drafts ? 1 : 0}`;
   let c = opts.test ? null : aiCache.get(ck)?.c;
@@ -146,28 +150,33 @@ export async function aiReply(brand: string, text: string, opts: { test?: boolea
     if (!opts.test) aiCache.set(ck, { at: Date.now(), c });
   }
   if (!c?.enabled && !opts.test) return { text: null, used: [], why: "off" };
-  if (!c?.knowledge?.length) return { text: null, used: [], why: "no_knowledge" };
-  const system = aiPrompt(c.knowledge, c.counsellor_phone, c.brand_name || "We One Aviation"), user = scrub(text);
-  let tried = false;
-  for (const p of c.providers?.length ? c.providers : ["groq"]) {
-    const key = c.keys?.[p];
-    if (!key) continue;
-    tried = true;
+  if (!c?.knowledge?.length && !String(c?.database ?? "").trim()) return { text: null, used: [], why: "no_knowledge" };
+  const system = aiPrompt(c.knowledge ?? [], c.counsellor_phone, c.brand_name || "We One Aviation", c.database ?? ""), user = scrub(text);
+  // Older settings (before 172) have no chain: build it from the two keys.
+  const chain: AiLink[] = c.chain?.length ? c.chain : [
+    ...(c.keys?.groq ? [{ slot: "groq_key", provider: "groq", model: c.models?.groq ?? "openai/gpt-oss-120b", key: c.keys.groq }] : []),
+    ...(c.keys?.gemini ? [{ slot: "gemini_key", provider: "gemini", model: c.models?.gemini ?? "gemini-flash-latest", key: c.keys.gemini }] : [])];
+  let tried = 0;
+  for (const l of chain) {
+    tried++;
     try {
-      const raw = p === "groq" ? await groq(key, c.models?.groq ?? "openai/gpt-oss-120b", system, user)
-        : p === "gemini" ? await gemini(key, c.models?.gemini ?? "gemini-flash-latest", system, user) : null;
+      const raw = l.provider === "groq" ? await groq(l.key, l.model, system, user)
+        : l.provider === "gemini" ? await gemini(l.key, l.model, system, user) : null;
       if (raw === null) continue;
-      const a = aiParse(raw, c.knowledge);
-      return a.text ? { text: a.text, provider: p, used: a.used } : { text: null, provider: p, used: [], why: "no_answer" };   // a person takes it
-    } catch (e) { await logError(`ai_${p}`, e); }                     // limit hit or down: try the next one
+      const a = aiParse(raw, c.knowledge ?? []);
+      return a.text ? { text: a.text, provider: l.provider, model: l.model, used: a.used, tried }
+        : { text: null, provider: l.provider, model: l.model, used: [], tried, why: "no_answer" };
+    } catch (e) { await logError(`ai_${l.provider}`, e, { slot: l.slot, model: l.model }); }   // busy, limit or down: next one
   }
-  return { text: null, used: [], why: tried ? "error" : "no_key" };
+  return { text: null, used: [], tried, why: tried ? "error" : "no_key" };
 }
 const timed = (ms: number) => AbortSignal.timeout(ms);
 async function groq(key: string, model: string, system: string, user: string): Promise<string | null> {
   const r = await fetch("https://api.groq.com/openai/v1/chat/completions", { method: "POST", signal: timed(9000),
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 300, messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
+    // gpt-oss models think before answering and that counts against the token cap: keep the thinking short.
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 700, ...(/gpt-oss/.test(model) ? { reasoning_effort: "low" } : {}),
+      messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
   if (!r.ok) throw new Error(`Groq ${r.status}: ${(await r.text()).slice(0, 160)}`);
   const j = await r.json();
   return j?.choices?.[0]?.message?.content ?? null;
@@ -176,7 +185,7 @@ async function gemini(key: string, model: string, system: string, user: string):
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST", signal: timed(9000), headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 300 } }) });
+      generationConfig: { temperature: 0.2, maxOutputTokens: 700 } }) });
   if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 160)}`);
   const j = await r.json();
   return j?.candidates?.[0]?.content?.parts?.map((x: { text?: string }) => x.text ?? "").join("") ?? null;

@@ -11,7 +11,7 @@ import { confirmDialog } from '../ui/dialogs';
 import {
   admin, ago, BRAND, Btn, clock, day, Empty, ErrorBox, More, phoneOf, Pill, rpc, run, SOURCE, Spinner, STATUS, Ticks, useLoad, useTick,
 } from './kit';
-import { SavedReplies, TeachSheet } from './Bot';
+import { AddAnswer, SavedReplies } from './Bot';
 
 const FILTERS = [['all', 'All'], ['human', 'Needs a person'], ['unread', 'Unread'], ['bot', 'With bot'], ['closed', 'Closed']];
 
@@ -169,7 +169,7 @@ function Thread({ id, manage, onBack, onChange }) {
             )}
             <Bubble m={m} onTeach={manage && canTeach(m) ? () => {
               const q = [...msgs.slice(0, i)].reverse().find((x) => x.direction === 'in' && x.body);
-              setTeach({ brand: v.brand, title: (q?.body || '').slice(0, 120), content: m.body, category: 'General', status: 'approved', source: 'inbox', questions: [] });
+              setTeach({ brand: v.brand, question: (q?.body || '').slice(0, 300), answer: m.body });
             } : null} />
           </div>
         ))}
@@ -181,7 +181,7 @@ function Thread({ id, manage, onBack, onChange }) {
       </div>
 
       <Composer t={t} id={id} reload={reload} onChange={onChange} />
-      {teach && <TeachSheet init={teach} onClose={() => setTeach(null)} onSaved={() => setTeach(null)} />}
+      {teach && <AddAnswer init={teach} onClose={() => setTeach(null)} onSaved={() => setTeach(null)} />}
 
       <div className="p-3 space-y-2 border-t" style={{ borderColor: 'var(--hairline)' }}>
         <More title="Lead and what the bot learned">
@@ -237,7 +237,7 @@ function Bubble({ m, onTeach }) {
         )}
         {m.status === 'failed' && <div className="text-[12px] mt-1" style={{ color: '#C4291F' }}>Not delivered{m.error_text ? `: ${m.error_text}` : ''}</div>}
         <div className="flex items-center justify-end gap-1 mt-0.5 text-[10.5px] text-glass-secondary">
-          {onTeach && <button type="button" className="font-semibold mr-1" style={{ color: '#007AFF' }} onClick={onTeach} title="Save this reply as a bot answer">Teach bot</button>}
+          {onTeach && <button type="button" className="font-semibold mr-1" style={{ color: '#007AFF' }} onClick={onTeach} title="Add this reply to the bot's Database">Teach bot</button>}
           {who && <span>{who} ·</span>}{clock(m.created_at)}{out && <Ticks status={m.status} />}
         </div>
       </div>

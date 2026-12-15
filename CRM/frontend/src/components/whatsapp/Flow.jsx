@@ -56,9 +56,9 @@ export default function Flow({ manage, brand: fixed }) {
             <section className="glass-card p-4 flex flex-wrap items-center gap-3">
               <div className="min-w-[200px] flex-1">
                 <h2 className="text-lg font-semibold text-glass-primary">AI answers</h2>
-                <p className="text-sm text-glass-secondary">When the steps and words above do not match, the bot answers from your approved answers in the Bot tab.</p>
+                <p className="text-sm text-glass-secondary">When the steps and words above do not match, the AI answers from the Database in the Bot tab.</p>
               </div>
-              <Btn ghost onClick={() => navigate('whatsapp', 'bot', { b: brand })}><Icon name="sparkles" size={15} />Open Bot answers</Btn>
+              <Btn ghost onClick={() => navigate('whatsapp', 'bot', { b: brand })}><Icon name="sparkles" size={15} />Open Bot</Btn>
             </section>
           </div>
           <TryIt brand={brand} steps={steps} />
