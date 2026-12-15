@@ -14,7 +14,7 @@
 import { safeEqual, verifySignature } from "./ads_meta.ts";
 export { safeEqual, verifySignature };
 
-export const WA_BUILD = "2026-12-15.wa8";
+export const WA_BUILD = "2026-12-15.wa9";
 
 // deno-lint-ignore no-explicit-any
 export type Json = Record<string, any>;
@@ -489,7 +489,7 @@ export function describe(item: OutItem, tpl?: Tpl | null, vars: Record<string, s
 
 const RETRY_CODES = new Set([1, 2, 4, 17, 341, 80007, 130429, 131000, 131016, 131056, 133004, 133005]);
 export function classify(httpStatus: number, code?: number): { retry: boolean } {
-  if (code === 131049 || code === 131026 || code === 131047 || code === 190 || code === 100 || code === 368) return { retry: false };
+  if (code === 131049 || code === 131026 || code === 131047 || code === 190 || code === 100 || code === 368 || code === 10 || code === 200) return { retry: false };
   if (code !== undefined && RETRY_CODES.has(code)) return { retry: true };
   if (code !== undefined && code >= 132000 && code < 133000) return { retry: false };     // template problems
   return { retry: httpStatus === 0 || httpStatus === 429 || httpStatus >= 500 };
@@ -555,6 +555,7 @@ export function pushesFor(events: PushEvent[]): Push[] {
       brochure_missing: ["📄 Brochure link missing", "Add it in WhatsApp > Settings so the bot can send it."],
       number_connected: [`✅ WhatsApp ${String(e.detail?.phone ?? "number")} connected`, "Chats from this number now come into the CRM."],
       number_disconnected: ["⚠️ A WhatsApp number was disconnected", "Replies from the CRM stopped for it. Open WhatsApp, tap the profile and reconnect."],
+      meta_key_problem: ["⚠️ WhatsApp cannot send: renew the Meta key", "Meta Business Settings > System users > CRM WApp > Generate token (WApp-WeOneAviation, never expires, whatsapp_business_messaging + management). Paste it in WhatsApp > Settings > Advanced."],
     };
     const [title, body] = t[e.kind] ?? [`WhatsApp: ${e.kind.replace(/_/g, " ")}`, who];
     return { title: title.slice(0, 90), body: body.slice(0, 180), url, tag: `wa-${e.kind}-${e.conversation_id ?? e.id}` };

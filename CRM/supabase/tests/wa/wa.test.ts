@@ -384,3 +384,11 @@ test("172: the Database is read first; no USED line asked when there are no sepa
   assert.ok(sys.indexOf("DATABASE:") > sys.indexOf("ONLY the facts"));
   assert.equal(aiParse("Haan, online batch bhi hai.", []).text, "Haan, online batch bhi hai.");
 });
+
+test("173: a refused Meta key is not retried and raises one clear alert", () => {
+  assert.equal(classify(400, 10).retry, false);
+  assert.equal(classify(400, 200).retry, false);
+  const [p] = pushesFor([{ id: 1, kind: "meta_key_problem", conversation_id: null, name: null, detail: { code: 10 } } as never]);
+  assert.match(p.title, /renew the Meta key/);
+  assert.match(p.body, /Generate token/);
+});

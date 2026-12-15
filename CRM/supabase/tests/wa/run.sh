@@ -13,7 +13,8 @@ for f in ../amazon/00_supabase_stub.sql 01_wa_stub.sql $M/150_whatsapp.sql $M/15
          $M/169_wa_profiles.sql $M/169_wa_profiles.sql \
          $M/170_wa_go_live.sql $M/170_wa_go_live.sql \
          $M/171_wa_bot_brain.sql $M/171_wa_bot_brain.sql \
-         $M/172_wa_bot_database.sql $M/172_wa_bot_database.sql; do   # each twice: must be re-runnable
+         $M/172_wa_bot_database.sql $M/172_wa_bot_database.sql \
+         $M/173_wa_shared_key.sql $M/173_wa_shared_key.sql; do   # each twice: must be re-runnable
   psql -q -X -v ON_ERROR_STOP=1 -d $DB -f "$f" >/dev/null 2>&1 || { echo "FAILED applying $f"; psql -X -v ON_ERROR_STOP=1 -d $DB -f "$f" 2>&1 | grep -m3 ERROR; exit 1; }
 done
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 10_wa_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL SQL" | sed 's/^.*NOTICE:  //'
@@ -23,6 +24,8 @@ psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 40_wa_free_first_tests.sql 2>&1 | gre
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 50_wa_profiles_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL PROFILE" | sed 's/^.*NOTICE:  //'
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 60_wa_bot_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL BOT" | sed 's/^.*NOTICE:  //'
 psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 70_wa_database_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL DATABASE" | sed 's/^.*NOTICE:  //'
+psql -X -q -t -v ON_ERROR_STOP=1 -d $DB -f 80_wa_shared_key_tests.sql 2>&1 | grep -E "PASS|FAIL|ERROR|ALL KEY" | sed 's/^.*NOTICE:  //'
+psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/173_wa_shared_key_down.sql >/dev/null 2>&1 || { echo "FAILED 173 down migration"; exit 1; }
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/172_wa_bot_database_down.sql >/dev/null 2>&1 || { echo "FAILED 172 down migration"; psql -X -d $DB -f $M/172_wa_bot_database_down.sql 2>&1 | grep -m3 ERROR; exit 1; }
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/171_wa_bot_brain_down.sql >/dev/null 2>&1 || { echo "FAILED 171 down migration"; psql -X -d $DB -f $M/171_wa_bot_brain_down.sql 2>&1 | grep -m3 ERROR; exit 1; }
 psql -q -X -v ON_ERROR_STOP=1 -d $DB -f $M/170_wa_go_live_down.sql >/dev/null 2>&1 || { echo "FAILED 170 down migration"; exit 1; }

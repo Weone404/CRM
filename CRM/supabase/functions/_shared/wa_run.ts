@@ -53,6 +53,10 @@ export async function sendQueue(ids?: number[], limit = 20): Promise<{ sent: num
       const r = await sendMessage(fetchFn, s.version, s.token, s.phone_number_id, buildMessage(String(c.to), item, tpl, c.vars ?? {}));
       await rpc("svc_wa_result", { p_id: c.id, p_ok: r.ok, p_wamid: r.wamid ?? null, p_error_code: r.code ?? null,
         p_error_text: r.text ?? null, p_retry: r.retry, p_sent: shown });
+      // Meta refused the key itself: one alert with the fix, instead of every chat failing quietly (173).
+      if (!r.ok && [10, 190, 200].includes(Number(r.code))) {
+        await rpc("svc_wa_key_problem", { p_pid: s.phone_number_id ?? null, p_code: Number(r.code), p_text: r.text ?? null }).catch(() => {});
+      }
       if (r.ok) sent++; else failed++;
     } catch (e) {
       failed++;

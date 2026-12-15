@@ -409,6 +409,8 @@ Deno.serve(async (req) => {
         await rpc("svc_wa_connect_save", { p: { phone_number_id: pick.phone_number_id, waba_id: pick.waba_id, brand, token: base.token,
           app_id: base.app_id, is_coexistence: pick.on_phone_app === true, display_phone: pick.display_phone, verified_name: pick.verified_name,
           quality_rating: pick.quality, status: pick.status, by: me?.me ?? null } });
+        // Your own number: use the CRM's main key itself, not a copy, so renewing the main key fixes it too (173).
+        await rpc("svc_wa_number_use_shared", { p_pid: pick.phone_number_id });
         forgetSecrets();
         step("registered", true, "Already on the Cloud API.");
         // Meta allows the phone's contacts / history copy only in the first 24 hours of a coexistence onboarding; an older one is simply skipped.
