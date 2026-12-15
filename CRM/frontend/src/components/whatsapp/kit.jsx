@@ -126,3 +126,16 @@ export function useTick(ms = 30000) {
   const [, set] = useState(0);
   useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]);
 }
+
+// Live but no lead source gets a welcome: the bot only answers people who write first (free service replies).
+export const repliesOnly = (s) => !!s && !Object.entries(s.auto_sources || {}).some(([k, v]) => v && k !== 'whatsapp_inbound' && k !== 'ctwa');
+
+// What the bot is doing right now, in one line (checklist and Settings).
+export function liveText(s) {
+  if (!s) return '';
+  if (s.paused) return 'Paused: the bot and follow-ups are stopped.';
+  if (!s.live) return 'Off: turn Live on in Settings when the steps above are done.';
+  if (s.test_mode) return 'Live for test numbers only (test mode is on).';
+  if (s.replies_only) return 'Live, replies only: the bot answers people who message first. It does not message new leads.';
+  return 'Live: the bot replies and welcomes new leads.';
+}

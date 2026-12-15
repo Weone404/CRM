@@ -123,7 +123,7 @@ body::before {
   transform: translateZ(0);
 }
 
-html { overflow-x: hidden; }
+html { overflow-x: clip; }   /* clip, not hidden: hidden stops the sticky header and sidebar from staying put (Safari) */
 body { overflow-x: clip; }
 
 #root { min-height: 100vh; position: relative; }
@@ -144,6 +144,9 @@ h4, h5 { letter-spacing: -0.012em; }
 }
 
 @layer components {
+  /* WhatsApp screens: inputs get inner spacing by default (a page's own px-/pl- classes still win). */
+  :where([data-testid="whatsapp"]) .glass-input:not([type="checkbox"]):not([type="radio"]) { padding: 0.55rem 0.8rem; }
+
   /* ── Chrome glass: the full five-layer recipe ── */
   .glass-chrome, .glass-nav, .glass-tabs {
     background: var(--glass-tint);
@@ -690,7 +693,7 @@ input[type="datetime-local"].glass-input { color-scheme: light; }
 .guide-tick.is-off { background: rgba(255,59,48,.14); color: #C4261D; }
 
 /* ── Shell (2026-11 redesign): grouped left sidebar on laptops, bottom bar on phones and tablets ── */
-.crm-sidebar { width: 240px; flex: none; position: sticky; top: 57px; height: calc(100vh - 57px); overflow-y: auto;
+.crm-sidebar { width: 240px; flex: none; position: sticky; top: 57px; height: calc(100vh - 57px); height: calc(100dvh - 57px); overflow-y: auto;
   border-right: 1px solid var(--hairline); background: rgba(251, 251, 253, 0.85); }
 .crm-side-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; padding: 0 12px;
   border-radius: 9px; font-size: 14px; color: var(--label); text-align: left; background: transparent; border: 0; cursor: pointer; width: 100%; }

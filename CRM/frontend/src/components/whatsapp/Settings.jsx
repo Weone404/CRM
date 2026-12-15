@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Icon from '../icons';
 import { Switch } from '../ui/AppleControls';
 import { confirmDialog } from '../ui/dialogs';
-import { Btn, ErrorBox, Field, More, rpc, run, Spinner, useLoad } from './kit';
+import { Btn, ErrorBox, Field, liveText, More, repliesOnly, rpc, run, Spinner, useLoad } from './kit';
 import Savings from './Savings';
 
 const SOURCES = [['website', 'Website enquiries', 'weoneaviation.in / .com, pilotschool.in, Flying Star'], ['meta_form', 'Meta lead forms', 'Facebook and Instagram ads'],
@@ -48,7 +48,8 @@ export default function Settings({ isAdmin, onChange, brand = 'aviation' }) {
     <div className="space-y-4 pb-20">
       <p className="text-xs text-glass-secondary px-1">The settings below apply to every profile.</p>
       <section className="glass-card p-4 space-y-4">
-        <Row title="Live" hint={s.ready_to_go_live || s.enabled ? 'New leads get the welcome automatically.' : 'Finish Setup first.'}>
+        <Row title="Live" hint={s.enabled ? liveText({ live: true, test_mode: s.test_mode, paused: s.pause_all, replies_only: repliesOnly(s) })
+          : s.ready_to_go_live ? 'Off. Turn on to start the bot.' : 'Off. Finish the setup steps at the top first.'}>
           <Switch on={s.enabled} disabled={!s.ready_to_go_live && !s.enabled} label="Live" onChange={async (v) => {
             if (!v && !(await confirmDialog('Stop welcoming new leads?', { message: 'Chats in progress keep working. You can go live again any time.' }))) return;
             await save({ enabled: v }, v ? 'WhatsApp is live' : 'Stopped');

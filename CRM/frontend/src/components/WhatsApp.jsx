@@ -10,7 +10,7 @@ import Icon from './icons';
 import LoadingSpinner from './LoadingSpinner';
 import { navigate, useRoute } from '../utils/route';
 import { WorkingBar } from './adsKit';
-import { admin, Btn, ErrorBox, More, Pill, rpc, run, setBrands, useLoad } from './whatsapp/kit';
+import { admin, Btn, ErrorBox, liveText, More, Pill, repliesOnly, rpc, run, setBrands, useLoad } from './whatsapp/kit';
 
 const Inbox = lazy(() => import('./whatsapp/Inbox'));
 const Contacts = lazy(() => import('./whatsapp/Contacts'));
@@ -168,6 +168,7 @@ function ProfileSpace({ p, d, reload, manage, access, section, params }) {
 
 // Until the profile is ready: payment method, templates approved, live. Each item is one tap. Hidden when all done.
 function Checklist({ p, d, manage, reload, go }) {
+  const [st] = useLoad(() => rpc('api_wa_settings'), [d?.live, d?.test_mode]);
   const pay = p.payment || {};
   const t = p.templates || {};
   const payOk = ['ok', 'added'].includes(pay.state);
@@ -194,7 +195,7 @@ function Checklist({ p, d, manage, reload, go }) {
           {t.draft > 0 ? <Btn onClick={() => run(admin('templates_submit', { brand: p.key }), 'Sent to Meta').then(reload)} busyText="Sending">Send to Meta</Btn>
             : <Btn ghost onClick={() => run(admin('templates_sync', { brand: p.key }), 'Status updated').then(reload)} busyText="Checking">Check now</Btn>}
         </Row>
-        <Row ok={live} title="Go live" hint={d?.live ? 'Test mode is on: only test numbers get messages.' : 'Turn on when the steps above are done. Applies to all profiles.'}>
+        <Row ok={live} title="Go live" hint={liveText({ ...d, replies_only: repliesOnly(st) })}>
           <Btn ghost onClick={() => go('settings')}>Open Settings</Btn>
         </Row>
       </ul>
@@ -209,29 +210,30 @@ function ProfileSettings({ p, reload }) {
   return (
     <section className="glass-card p-4 space-y-4">
       <h2 className="font-semibold text-glass-primary">Profile</h2>
-      <div className="grid sm:grid-cols-3 gap-3">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] gap-x-4 gap-y-3 items-end">
         <label className="block"><span className="block text-[13px] font-semibold mb-1">Business name</span><input className="glass-input w-full" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="block"><span className="block text-[13px] font-semibold mb-1">Call-us number in replies</span><input className="glass-input w-full" inputMode="tel" value={f.contact_phone} onChange={(e) => setF({ ...f, contact_phone: e.target.value })} placeholder="Uses the main counsellor number" /></label>
         <div><span className="block text-[13px] font-semibold mb-1">Colour</span>
-          <div className="flex gap-1.5 flex-wrap">{COLORS.map((c) => <button key={c} type="button" aria-label={c} onClick={() => setF({ ...f, color: c })} className="h-7 w-7 rounded-full" style={{ background: c, boxShadow: f.color === c ? '0 0 0 3px rgba(0,0,0,0.25)' : 'none' }} />)}</div>
+          <div className="flex gap-2.5 flex-wrap items-center min-h-[42px] px-1">{COLORS.map((c) => (
+            <button key={c} type="button" aria-label={`Colour ${c}`} aria-pressed={f.color === c} onClick={() => setF({ ...f, color: c })} className="h-7 w-7 rounded-full shrink-0"
+              style={{ background: c, boxShadow: f.color === c ? `0 0 0 2px #fff, 0 0 0 4px ${c}` : 'none' }} />
+          ))}</div>
         </div>
       </div>
-      <Btn onClick={() => run(rpc('api_wa_profile_save', { p_key: p.key, p: f }), 'Profile saved').then(reload)}>Save profile</Btn>
+      <div><Btn onClick={() => run(rpc('api_wa_profile_save', { p_key: p.key, p: f }), 'Profile saved').then(reload)}>Save profile</Btn></div>
 
       <div className="space-y-2">
         <div className="font-semibold">WhatsApp number</div>
         <Suspense fallback={<LoadingSpinner />}><ProfileNumber brand={p.key} onChange={reload} /></Suspense>
       </div>
 
-      <div className="space-y-1">
-        <div className="font-semibold">Payment method</div>
-        <div className="text-sm text-glass-secondary">{({ ok: 'Working: paid messages are being delivered.', added: 'Marked as added.', needed: 'Meta refused a message for payment: add or fix the card.', unknown: 'Not checked yet: add a card once in Meta.' })[pay.state || 'unknown']}</div>
-        <div className="flex flex-wrap gap-2 pt-1">
-          <a href={pay.link} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-xl text-sm font-semibold text-white" style={{ background: '#007AFF' }}>Open payment settings in Meta</a>
-          {!['ok', 'added'].includes(pay.state) && <Btn ghost onClick={() => run(rpc('api_wa_payment_confirm', { p_key: p.key }), 'Marked as added').then(reload)}>I've added it</Btn>}
+      {['ok', 'added'].includes(pay.state) && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-semibold">Payment method</span>
+          <span className="text-glass-secondary">{pay.state === 'ok' ? 'Working: paid messages are delivered.' : 'Marked as added.'}</span>
+          <a href={pay.link} target="_blank" rel="noopener noreferrer" className="font-semibold" style={{ color: '#007AFF' }}>Open in Meta</a>
         </div>
-        <div className="text-xs text-glass-secondary">Meta keeps card details; the CRM never sees them.</div>
-      </div>
+      )}
     </section>
   );
 }
