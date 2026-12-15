@@ -14,7 +14,7 @@
 import { safeEqual, verifySignature } from "./ads_meta.ts";
 export { safeEqual, verifySignature };
 
-export const WA_BUILD = "2026-12-14.wa5";
+export const WA_BUILD = "2026-12-15.wa6";
 
 // deno-lint-ignore no-explicit-any
 export type Json = Record<string, any>;
@@ -396,23 +396,43 @@ export const AI_NONE = "NO_ANSWER";
 export function scrub(text: string): string {
   return String(text ?? "").replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]").replace(/\+?\d[\d\s-]{6,}\d/g, "[number]").slice(0, 1000);
 }
-export function aiPrompt(knowledge: { title: string; content: string }[], counsellorPhone: string): string {
-  const kb = knowledge.map((k) => `## ${k.title}\n${k.content}`).join("\n\n").slice(0, 12000);
+export interface Knowledge { id?: string; title: string; content: string; category?: string; questions?: string[] }
+// Each answer gets a number (K1, K2, ...) so the model can say which ones it used; that is how the CRM counts
+// how often an answer helps and shows it in the test chat.
+export function aiPrompt(knowledge: Knowledge[], counsellorPhone: string, brandName = "We One Aviation"): string {
+  const kb = knowledge.map((k, i) => {
+    const q = (k.questions ?? []).filter(Boolean).slice(0, 8);
+    return `[K${i + 1}] ${k.category ? `${k.category}: ` : ""}${k.title}${q.length ? `\nAsked as: ${q.join(" | ")}` : ""}\n${k.content}`;
+  }).join("\n\n").slice(0, 14000);
   return [
-    "You reply on WhatsApp for We One Aviation, a pilot training institute in India, to a student or parent who wrote to us.",
+    `You reply on WhatsApp for ${brandName} to a student, parent or customer who wrote to us.`,
     "Use ONLY the facts in KNOWLEDGE below. Never invent fees, dates, seats, results, guarantees or anything not written there.",
-    `If KNOWLEDGE does not answer the message, or it asks about fees, payment, loans or anything personal, reply with exactly ${AI_NONE}.`,
+    `If KNOWLEDGE does not answer the message, or it asks about fees, payment, loans or anything personal that KNOWLEDGE does not state, reply with exactly ${AI_NONE}.`,
     "Reply in the same language and script the person used (English, Hindi, or Hinglish in Roman letters).",
     "Write like a warm, professional counsellor: 1 to 3 short sentences, no lists, no emojis, no greeting if they did not greet.",
     `When useful, end by offering a call with our counsellor on ${counsellorPhone}.`,
+    "After the reply, on a new last line, write USED: and the K numbers you took facts from, for example USED: K2, K5.",
     "", "KNOWLEDGE:", kb || "(empty)",
   ].join("\n");
 }
 // The model's text, or null when it could not answer from the knowledge.
 export function aiAnswer(raw: string | null | undefined): string | null {
-  const t = String(raw ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
-  if (!t || t.includes(AI_NONE) || t.length > 1200) return null;
-  return t;
+  return aiParse(raw, []).text;
+}
+// The reply without the USED line, and the knowledge it came from.
+export function aiParse(raw: string | null | undefined, knowledge: Knowledge[]): { text: string | null; used: Knowledge[] } {
+  let t = String(raw ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  const used: Knowledge[] = [];
+  const m = t.match(/\n?\s*\**USED\**\s*:\s*([^\n]*)\s*$/i);
+  if (m) {
+    t = t.slice(0, m.index).trim();
+    for (const n of m[1].matchAll(/K\s*(\d+)/gi)) {
+      const k = knowledge[Number(n[1]) - 1];
+      if (k && !used.includes(k)) used.push(k);
+    }
+  }
+  if (!t || t.includes(AI_NONE) || t.length > 1200) return { text: null, used: [] };
+  return { text: t, used };
 }
 
 // ------------------------------------------------------------------ sending

@@ -5,10 +5,10 @@
 // when the step asks a question (e.g. city). Not understood twice, or a question after the flow ended: a person takes over.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../icons';
+import { navigate } from '../../utils/route';
 import { Segmented, Switch } from '../ui/AppleControls';
 import { confirmDialog } from '../ui/dialogs';
 import { admin, Btn, Empty, ErrorBox, Field, More, Pill, rpc, run, Spinner, useLoad } from './kit';
-import { Knowledge } from './Savings';
 
 const KINDS = [['text', 'Text'], ['buttons', 'Buttons (up to 3)'], ['list', 'List (up to 10)'], ['document', 'Brochure PDF']];
 const ACTIONS = [['goto', 'Go to step'], ['handoff', 'Hand to a person'], ['book_counselling', 'Book free counselling'],
@@ -53,10 +53,12 @@ export default function Flow({ manage, brand: fixed }) {
               </ol>
             </section>
             <Rules rules={rules} steps={steps} brand={brand} can={can} reload={reload} />
-            <section className="glass-card p-4 space-y-2">
-              <h2 className="text-lg font-semibold text-glass-primary">AI answers</h2>
-              <p className="text-sm text-glass-secondary">When the steps and words above do not match, AI answers only from these facts (switch on in Settings &gt; Save money).</p>
-              <Knowledge brand={brand} can={can} />
+            <section className="glass-card p-4 flex flex-wrap items-center gap-3">
+              <div className="min-w-[200px] flex-1">
+                <h2 className="text-lg font-semibold text-glass-primary">AI answers</h2>
+                <p className="text-sm text-glass-secondary">When the steps and words above do not match, the bot answers from your approved answers in the Bot tab.</p>
+              </div>
+              <Btn ghost onClick={() => navigate('whatsapp', 'bot', { b: brand })}><Icon name="sparkles" size={15} />Open Bot answers</Btn>
             </section>
           </div>
           <TryIt brand={brand} steps={steps} />

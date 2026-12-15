@@ -7,7 +7,9 @@
 //   {action: "templates_sync"}              reads every template's status from Meta
 //   {action: "send", conversation, item}    a message typed in the Inbox (queued, then sent at once)
 //   {action: "test_welcome", phone, brand}  Setup's test: the welcome template to a test number
-//   {action: "simulate", brand, step, text|button}   the flow's answer, nothing sent or saved
+//   {action: "simulate", brand, step, text|button, drafts?, ask?}   the bot's answer (flow, then AI from your answers), nothing
+//                                           sent or saved; "ai" says which answers it used, or why it could not answer
+//   {action: "template_remove", id}         removes an unused template from Meta and the CRM (never one in use)
 //   {action: "flush"}                       send whatever is due now (Manage only)
 //   {action: "connect", code, waba_id, phone_number_id, business_id?, brand, label?, coexistence?, pin?}
 //                                           WhatsApp > Accounts > Connect: Meta's Embedded Signup returns a one-time code
@@ -22,8 +24,8 @@
 // The access token never leaves this function; answers never include it.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { asUser, cors, HttpError, json, rpc } from "../_shared/ads_deno.ts";
-import { decide, graph, templatePayload, WA_BUILD, type Ctx, type Json } from "../_shared/wa.ts";
-import { fetchFn, forgetSecrets, secrets, sendQueue, syncDue, type Secrets } from "../_shared/wa_run.ts";
+import { AI_WHEN, decide, graph, mergeOut, templatePayload, WA_BUILD, type Ctx, type Json } from "../_shared/wa.ts";
+import { aiReply, fetchFn, forgetSecrets, secrets, sendQueue, syncDue, type Secrets } from "../_shared/wa_run.ts";
 
 type Check = { ok: boolean; detail: string; number?: Json };
 const OK_NAMES = new Set(["APPROVED", "AVAILABLE_WITHOUT_REVIEW"]);
@@ -274,11 +276,41 @@ Deno.serve(async (req) => {
         return json(req, 200, { queued: id, ...r });
       }
       case "simulate": {
-        const flow = await asUser(req, "api_wa_flow", { p_brand: brandOf(b.brand) ?? "aviation" }) as Json;
-        const ctx: Ctx = { conversation: { status: "bot", current_step: b.step ?? null, miss_count: Number(b.miss ?? 0) },
-          contact: { opted_out: !!b.opted_out }, steps: flow.steps, rules: flow.rules, vars: flow.vars, brochure: flow.brochure, bot_on: true };
-        const d = decide(ctx, { wamid: "sim", from: "0", kind: b.button ? "button" : "text", text: b.text ?? undefined, button_title: b.button ?? undefined });
+        const brand = brandOf(b.brand) ?? "aviation";
+        const flow = await asUser(req, "api_wa_flow", { p_brand: brand }) as Json;
+        // ask: a question in the middle of a chat (the Bot test chat): your rules first (fees, a person, stop), then the AI.
+        const ask = !!b.ask && !b.button;
+        const ctx: Ctx = { conversation: { status: "bot", current_step: ask ? "__ask" : b.step ?? null, miss_count: Number(b.miss ?? 0) },
+          contact: { opted_out: !!b.opted_out }, steps: ask ? [...(flow.steps ?? []), { key: "__ask", kind: "text", body: "" }] : flow.steps,
+          rules: flow.rules, vars: flow.vars, brochure: flow.brochure, bot_on: true };
+        let d: Json = decide(ctx, { wamid: "sim", from: "0", kind: b.button ? "button" : "text", text: b.text ?? undefined, button_title: b.button ?? undefined });
+        // Same as a real chat: what the flow does not understand goes to the AI (here even while AI replies are off).
+        if (b.text && !b.button && AI_WHEN.has(String(d.matched))) {
+          const ai = await aiReply(brand, String(b.text), { test: true, drafts: !!b.drafts });
+          if (ai.text) {
+            d = { patch: { miss_count: 0 }, out: [{ type: "text", body: ai.text }], matched: "ai", events: [] };
+          }
+          d.ai = { provider: ai.provider ?? null, why: ai.text ? null : ai.why, used: ai.used.map((k) => ({ id: k.id, title: k.title })) };
+        }
+        d.out = mergeOut(d.out);
         return json(req, 200, d);
+      }
+      case "template_remove": {
+        await needManage(req);
+        const id = String(b.id ?? "");
+        if (!id) throw new HttpError(422, "Which template?");
+        const t = await rpc("svc_wa_template_remove", { p_id: id, p_check_only: true })     // refuses one in use
+          .catch((e) => { throw new HttpError(422, String((e as Error).message).replace(/^svc_wa_template_remove: /, "")); }) as Json;
+        if (t.meta_status && t.meta_status !== "draft") {
+          const s = await secrets(true, t.brand ?? null);
+          const waba = t.waba_id || s.waba_id;
+          if (!s.token || !waba) throw new HttpError(422, "No WhatsApp account connected for this template");
+          const r = await graph(fetchFn, s.version, s.token, `${waba}/message_templates?name=${encodeURIComponent(String(t.name))}`, "DELETE");
+          // Already gone in Meta (deleted there by hand): just tidy the CRM.
+          if (!r.ok && !/not found|does not exist|nonexist/i.test(String(r.message ?? ""))) throw new HttpError(422, `Meta did not remove it: ${r.message}`);
+        }
+        await rpc("svc_wa_template_remove", { p_id: id, p_check_only: false });
+        return json(req, 200, { removed: t.name });
       }
       case "flush": {
         await needManage(req);

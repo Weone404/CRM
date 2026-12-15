@@ -96,38 +96,3 @@ function Block({ title, hint, on, onToggle, children }) {
     </div>
   );
 }
-
-// What the AI may say for one profile. Short, factual notes; one topic each.
-export function Knowledge({ brand = 'aviation', can = true }) {
-  const [d, reload, err] = useLoad(() => rpc('api_wa_knowledge'), []);
-  const [edit, setEdit] = useState(null);
-  const items = (d?.items || []).filter((k) => k.brand === brand);
-  const save = () => run(rpc('api_wa_knowledge_save', { p: { ...edit, brand } }), 'Saved').then((r) => { if (r) { setEdit(null); reload(); } });
-  return (
-    <More title={`What the AI may say (${items.filter((k) => k.active).length} topics)`} defaultOpen={!items.length}>
-      <ErrorBox error={err} onRetry={reload} />
-      {!items.length && !edit && <Empty icon="list" title="No topics yet">Add short facts: courses, eligibility, duration, process, location, timings. Leave out fees: those go to a counsellor.</Empty>}
-      <ul className="space-y-2">
-        {items.map((k) => (
-          <li key={k.id} className="rounded-lg p-2 flex items-start gap-2" style={{ background: 'rgba(255,255,255,0.6)', opacity: k.active ? 1 : 0.5 }}>
-            <div className="min-w-0 flex-1"><div className="font-semibold text-sm">{k.title}</div><div className="text-xs text-glass-secondary line-clamp-2">{k.content}</div></div>
-            {can && <button type="button" className="text-sm font-semibold" style={{ color: '#007AFF' }} onClick={() => setEdit({ id: k.id, title: k.title, content: k.content, active: k.active })}>Edit</button>}
-            {can && <button type="button" aria-label="Delete" className="text-glass-secondary" onClick={async () => {
-              if (await confirmDialog(`Delete "${k.title}"?`, { message: 'The AI stops using it at once.' })) run(rpc('api_wa_knowledge_delete', { p_id: k.id }), 'Deleted').then(reload);
-            }}><Icon name="trash" size={15} /></button>}
-          </li>
-        ))}
-      </ul>
-      {edit ? (
-        <div className="space-y-2 mt-2">
-          <Field label="Topic"><input className="glass-input w-full" value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} placeholder="CPL eligibility" /></Field>
-          <Field label="Facts" hint="Only what is true and current. Up to 4,000 characters.">
-            <textarea rows={4} className="glass-input w-full" value={edit.content} onChange={(e) => setEdit({ ...edit, content: e.target.value })} />
-          </Field>
-          <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.active !== false} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} />In use</label>
-          <div className="flex gap-2"><Btn onClick={save} disabled={!edit.title?.trim() || !edit.content?.trim()}>Save topic</Btn><Btn ghost onClick={() => setEdit(null)}>Cancel</Btn></div>
-        </div>
-      ) : can && <Btn ghost className="mt-2" onClick={() => setEdit({ title: '', content: '', active: true })}><Icon name="plus" size={14} />Add topic</Btn>}
-    </More>
-  );
-}

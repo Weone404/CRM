@@ -66,7 +66,12 @@ export default function Templates({ manage, brand, profileName }) {
                 {['draft', 'rejected'].includes(t.meta_status) && <Btn onClick={() => submit([t.name])} busyText="Sending">Submit to Meta</Btn>}
                 {['draft', 'rejected'].includes(t.meta_status) && <Btn ghost onClick={() => setEdit({ ...t })}>Edit</Btn>}
                 {['approved', 'pending'].includes(t.meta_status) && <Btn ghost onClick={() => setEdit({ ...t, id: undefined, name: `${t.name}_v2`, meta_status: 'draft' })}>Copy as new</Btn>}
-                {['draft', 'rejected'].includes(t.meta_status) && <Btn ghost onClick={async () => { if (await confirmDialog(`Delete ${t.name}?`, { danger: true })) { await run(rpc('api_wa_template_delete', { p_id: t.id }), 'Deleted'); reload(); } }}>Delete</Btn>}
+                {t.meta_status === 'draft' && <Btn ghost onClick={async () => { if (await confirmDialog(`Delete ${t.name}?`, { danger: true })) { await run(rpc('api_wa_template_delete', { p_id: t.id }), 'Deleted'); reload(); } }}>Delete</Btn>}
+                {t.meta_status !== 'draft' && <Btn ghost onClick={async () => {
+                  if (await confirmDialog(`Remove ${t.name}?`, { message: 'It is deleted in Meta too. Meta does not allow the same name again for 30 days. A template in use (welcome or a follow-up) is never removed.', confirmText: 'Remove', danger: true })) {
+                    await run(admin('template_remove', { id: t.id }), 'Removed'); reload();
+                  }
+                }}>Remove</Btn>}
               </div>
             )}
           </article>

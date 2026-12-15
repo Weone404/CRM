@@ -1,7 +1,8 @@
 // WhatsApp > Inbox: every chat, newest first. Laptops: list and chat side by side. Phones: the list, then the chat
 // full width with a back arrow. The list refreshes every 8 s and an open chat every 4 s (only while on screen).
 // Anyone with access can take over a chat (the bot stops for it), reply, send the brochure or a template, add notes,
-// hand it back to the bot or close it.
+// hand it back to the bot or close it. Managers can turn a team reply into a bot answer ("Teach bot"); everyone can
+// keep and tap saved replies (free inside the 24-hour window).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../icons';
 import { setParams, useRoute, navigate } from '../../utils/route';
@@ -10,6 +11,7 @@ import { confirmDialog } from '../ui/dialogs';
 import {
   admin, ago, BRAND, Btn, clock, day, Empty, ErrorBox, More, phoneOf, Pill, rpc, run, SOURCE, Spinner, STATUS, Ticks, useLoad, useTick,
 } from './kit';
+import { SavedReplies, TeachSheet } from './Bot';
 
 const FILTERS = [['all', 'All'], ['human', 'Needs a person'], ['unread', 'Unread'], ['bot', 'With bot'], ['closed', 'Closed']];
 
@@ -112,6 +114,7 @@ function Thread({ id, manage, onBack, onChange }) {
   useTick();
   useEffect(() => { rpc('api_wa_read', { p_conv: id }).then(() => onChange?.(), () => {}); }, [id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const msgs = t?.messages || [];
+  const [teach, setTeach] = useState(null);
   useEffect(() => {                                   // keep the newest message in view
     const last = msgs[msgs.length - 1]?.id || 0;
     if (last !== lastId.current && scroller.current) { scroller.current.scrollTop = scroller.current.scrollHeight; lastId.current = last; }
@@ -164,7 +167,10 @@ function Thread({ id, manage, onBack, onChange }) {
             {(i === 0 || day(m.created_at) !== day(msgs[i - 1].created_at)) && (
               <div className="text-center my-2"><span className="text-[11px] px-2 py-0.5 rounded-full text-glass-secondary" style={{ background: 'rgba(255,255,255,0.8)' }}>{day(m.created_at)}</span></div>
             )}
-            <Bubble m={m} />
+            <Bubble m={m} onTeach={manage && canTeach(m) ? () => {
+              const q = [...msgs.slice(0, i)].reverse().find((x) => x.direction === 'in' && x.body);
+              setTeach({ brand: v.brand, title: (q?.body || '').slice(0, 120), content: m.body, category: 'General', status: 'approved', source: 'inbox', questions: [] });
+            } : null} />
           </div>
         ))}
         {(t.queue || []).filter((x) => x.state !== 'done').slice(0, 3).map((x) => (
@@ -175,6 +181,7 @@ function Thread({ id, manage, onBack, onChange }) {
       </div>
 
       <Composer t={t} id={id} reload={reload} onChange={onChange} />
+      {teach && <TeachSheet init={teach} onClose={() => setTeach(null)} onSaved={() => setTeach(null)} />}
 
       <div className="p-3 space-y-2 border-t" style={{ borderColor: 'var(--hairline)' }}>
         <More title="Lead and what the bot learned">
@@ -201,6 +208,9 @@ function Thread({ id, manage, onBack, onChange }) {
   );
 }
 
+// A reply typed by the team (here or on the phone app), not the bot, a template or an automatic message.
+const canTeach = (m) => m.direction === 'out' && !m.template_name && !!m.body && m.body.length >= 2 && !['bot', 'system'].includes(m.sent_by);
+
 const Info = ({ k, v }) => (v ? <div className="flex gap-2 min-w-0"><span className="text-glass-secondary shrink-0">{k}</span><span className="truncate text-glass-primary">{String(v)}</span></div> : null);
 
 function WindowTimer({ ends }) {
@@ -210,7 +220,7 @@ function WindowTimer({ ends }) {
   return <span title="WhatsApp lets you type freely for 24 hours after their last message">Free text for {h ? `${h}h ` : ''}{m}m</span>;
 }
 
-function Bubble({ m }) {
+function Bubble({ m, onTeach }) {
   const out = m.direction === 'out';
   const who = out ? (m.sent_by === 'bot' ? 'Bot' : m.sent_by === 'system' ? 'Auto' : m.sent_by === 'phone' ? 'Phone' : m.sent_by || 'Staff') : null;
   return (
@@ -227,6 +237,7 @@ function Bubble({ m }) {
         )}
         {m.status === 'failed' && <div className="text-[12px] mt-1" style={{ color: '#C4291F' }}>Not delivered{m.error_text ? `: ${m.error_text}` : ''}</div>}
         <div className="flex items-center justify-end gap-1 mt-0.5 text-[10.5px] text-glass-secondary">
+          {onTeach && <button type="button" className="font-semibold mr-1" style={{ color: '#007AFF' }} onClick={onTeach} title="Save this reply as a bot answer">Teach bot</button>}
           {who && <span>{who} ·</span>}{clock(m.created_at)}{out && <Ticks status={m.status} />}
         </div>
       </div>
@@ -238,6 +249,7 @@ function Composer({ t, id, reload, onChange }) {
   const v = t.conversation;
   const [text, setText] = useState('');
   const [tpl, setTpl] = useState('');
+  const [saved, setSaved] = useState(false);
   const [templates] = useLoad(() => rpc('api_wa_templates'), []);
   const [settings] = useLoad(() => rpc('api_wa_settings').catch(() => null), []);
   const approved = useMemo(() => ((templates?.templates) || []).filter((x) => x.meta_status === 'approved'), [templates]);
@@ -260,8 +272,10 @@ function Composer({ t, id, reload, onChange }) {
   }
   const brochure = settings?.brochure_url;
   return (
-    <form className="p-3 border-t flex items-end gap-2" style={{ borderColor: 'var(--hairline)' }}
-      onSubmit={(e) => { e.preventDefault(); }}>
+    <div className="p-3 border-t space-y-2" style={{ borderColor: 'var(--hairline)' }}>
+    {saved && <SavedReplies brand={v.brand} text={text} onPick={(b) => { setText(b); setSaved(false); }} onClose={() => setSaved(false)} />}
+    <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); }}>
+      <Btn ghost title="Saved replies" aria-label="Saved replies" onClick={() => setSaved((x) => !x)}><Icon name="list" size={16} /><span className="hidden sm:inline">Saved</span></Btn>
       {brochure && (
         <Btn ghost title="Send the brochure PDF" onClick={() => send({ type: 'document', link: brochure, filename: settings.brochure_name || 'brochure.pdf' }, 'Brochure sent')}>
           <Icon name="policy" size={16} /><span className="hidden sm:inline">Brochure</span>
@@ -274,6 +288,7 @@ function Composer({ t, id, reload, onChange }) {
         <Icon name="send" size={16} />
       </Btn>
     </form>
+    </div>
   );
 }
 

@@ -5,8 +5,8 @@ import * as webpush from "jsr:@negrel/webpush@0.5.0";
 import { admin, rpc } from "./ads_deno.ts";
 import { buildMessage as buildMail, smtpSend } from "./mebaa_mail.ts";
 import {
-  AI_WHEN, aiAnswer, aiPrompt, buildMessage, decide, describe, enquiryRef, graph, mergeOut, parseExtra, parseWebhook, pushesFor, scrub, sendMessage,
-  type Ctx, type FetchFn, type Inbound, type Json, type OutItem, type PushEvent, type Tpl,
+  AI_WHEN, aiParse, aiPrompt, buildMessage, decide, describe, enquiryRef, graph, mergeOut, parseExtra, parseWebhook, pushesFor, scrub, sendMessage,
+  type Ctx, type FetchFn, type Inbound, type Json, type Knowledge, type OutItem, type PushEvent, type Tpl,
 } from "./wa.ts";
 
 export type Secrets = { token: string | null; app_secret: string | null; verify_token: string | null; version: string;
@@ -94,11 +94,18 @@ async function handleInbound(m: Inbound) {
   const conv = String(ctx.conversation_id);
   let d = decide(ctx as unknown as Ctx, m);
   // Not understood by the flow: an answer from your approved knowledge, if AI replies are on (never for fees: rules catch those first).
+  // Not answerable: the flow's own fallback stays (options again, or a counsellor takes over) and the question goes on
+  // the Unanswered list, so the team can teach the bot.
   if (m.kind === "text" && m.text && AI_WHEN.has(String(d.matched)) && ctx.bot_on) {
-    const ai = await aiReply(String(ctx.conversation?.brand ?? "aviation"), m.text).catch((e) => { logError("ai", e); return null; });
-    if (ai) {
+    const brand = String(ctx.conversation?.brand ?? "aviation");
+    const ai = await aiReply(brand, m.text).catch((e) => { logError("ai", e); return null; });
+    if (ai?.text) {
       d = { patch: { miss_count: 0 }, out: [{ type: "text", body: ai.text }], matched: "ai",
-        events: [{ kind: "ai_reply", notify: false, detail: { provider: ai.provider } }] };
+        events: [{ kind: "ai_reply", notify: false, detail: { provider: ai.provider, used: ai.used.map((k) => k.title) } }] };
+      const ids = ai.used.map((k) => k.id).filter(Boolean);
+      if (ids.length) await rpc("svc_wa_knowledge_used", { p_ids: ids }).catch(() => {});
+    } else {
+      await rpc("svc_wa_unanswered", { p_brand: brand, p_text: m.text, p_conv: conv }).catch((e) => logError("unanswered", e));
     }
   }
   d.out = mergeOut(d.out);
@@ -127,26 +134,34 @@ async function saveMedia(m: Inbound, conv: string) {
 
 // ------------------------------------------------------------------ AI replies (Groq first; Gemini only if you add it)
 type AiCfg = { enabled: boolean; providers: string[]; models: Record<string, string>; keys: Record<string, string | null>;
-  counsellor_phone: string; knowledge: { title: string; content: string }[] };
-let aiCache: { at: number; brand: string; c: AiCfg } | null = null;
-async function aiReply(brand: string, text: string): Promise<{ text: string; provider: string } | null> {
-  if (!aiCache || aiCache.brand !== brand || Date.now() - aiCache.at > 60_000) {
-    aiCache = { at: Date.now(), brand, c: await rpc("svc_wa_ai_config", { p_brand: brand }) as AiCfg };
+  counsellor_phone: string; brand_name?: string; knowledge: Knowledge[] };
+export type AiResult = { text: string | null; provider?: string; used: Knowledge[]; why?: "off" | "no_knowledge" | "no_key" | "no_answer" | "error" };
+const aiCache = new Map<string, { at: number; c: AiCfg }>();
+// opts.test: the WhatsApp page's test chat (works while AI replies are off, may include drafts, never cached).
+export async function aiReply(brand: string, text: string, opts: { test?: boolean; drafts?: boolean } = {}): Promise<AiResult> {
+  const ck = `${brand}|${opts.drafts ? 1 : 0}`;
+  let c = opts.test ? null : aiCache.get(ck)?.c;
+  if (!c || Date.now() - (aiCache.get(ck)?.at ?? 0) > 60_000) {
+    c = await rpc("svc_wa_ai_config", { p_brand: brand, p_drafts: !!opts.drafts }) as AiCfg;
+    if (!opts.test) aiCache.set(ck, { at: Date.now(), c });
   }
-  const c = aiCache.c;
-  if (!c?.enabled || !c.knowledge?.length) return null;
-  const system = aiPrompt(c.knowledge, c.counsellor_phone), user = scrub(text);
-  for (const p of c.providers ?? []) {
+  if (!c?.enabled && !opts.test) return { text: null, used: [], why: "off" };
+  if (!c?.knowledge?.length) return { text: null, used: [], why: "no_knowledge" };
+  const system = aiPrompt(c.knowledge, c.counsellor_phone, c.brand_name || "We One Aviation"), user = scrub(text);
+  let tried = false;
+  for (const p of c.providers?.length ? c.providers : ["groq"]) {
     const key = c.keys?.[p];
     if (!key) continue;
+    tried = true;
     try {
       const raw = p === "groq" ? await groq(key, c.models?.groq ?? "openai/gpt-oss-120b", system, user)
         : p === "gemini" ? await gemini(key, c.models?.gemini ?? "gemini-flash-latest", system, user) : null;
-      const a = aiAnswer(raw);
-      if (raw !== null) return a ? { text: a, provider: p } : null;   // the model answered "no answer": a person takes it
+      if (raw === null) continue;
+      const a = aiParse(raw, c.knowledge);
+      return a.text ? { text: a.text, provider: p, used: a.used } : { text: null, provider: p, used: [], why: "no_answer" };   // a person takes it
     } catch (e) { await logError(`ai_${p}`, e); }                     // limit hit or down: try the next one
   }
-  return null;
+  return { text: null, used: [], why: tried ? "error" : "no_key" };
 }
 const timed = (ms: number) => AbortSignal.timeout(ms);
 async function groq(key: string, model: string, system: string, user: string): Promise<string | null> {

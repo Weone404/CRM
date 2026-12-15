@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
-  aiAnswer, aiPrompt, buildMessage, classify, decide, describe, enquiryRef, fill, mergeOut, placeholders, scrub, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
+  aiAnswer, aiParse, aiPrompt, buildMessage, classify, decide, describe, enquiryRef, fill, mergeOut, placeholders, scrub, graph, norm, parseExtra, parseWebhook, pushesFor, renderStep, ruleMatches, sendMessage,
   templatePayload, verifySignature, type Ctx, type Inbound, type Rule, type Step,
 } from "../../functions/_shared/wa.ts";
 
@@ -354,4 +354,20 @@ test("168: AI gets no personal data and says when it can't answer", () => {
   assert.equal(aiAnswer("NO_ANSWER"), null);
   assert.equal(aiAnswer("<think>hmm</think> Haan, CPL ke liye 12th mein Physics aur Maths zaroori hai."), "Haan, CPL ke liye 12th mein Physics aur Maths zaroori hai.");
   assert.equal(aiAnswer(""), null);
+});
+
+test("171: the AI says which answers it used; the prompt names the profile and numbers each answer", () => {
+  const kb = [{ id: "a", title: "Location", content: "Delhi office.", category: "Location" },
+    { id: "b", title: "CPL eligibility", content: "12th with Physics and Maths.", category: "Eligibility", questions: ["Who can do CPL?"] }];
+  const sys = aiPrompt(kb, "9355566991", "Book My Charter");
+  assert.match(sys, /for Book My Charter/);
+  assert.match(sys, /\[K2\] Eligibility: CPL eligibility\nAsked as: Who can do CPL\?/);
+  assert.match(sys, /USED:/);
+  const r = aiParse("12th mein Physics aur Maths chahiye.\nUSED: K2", kb);
+  assert.equal(r.text, "12th mein Physics aur Maths chahiye.");
+  assert.deepEqual(r.used.map((k) => k.id), ["b"]);
+  assert.deepEqual(aiParse("Our office is in Delhi.\n**USED:** K1, K9, k1", kb).used.map((k) => k.id), ["a"]);   // unknown and repeated ignored
+  assert.equal(aiParse("NO_ANSWER\nUSED:", kb).text, null);
+  assert.equal(aiParse("Plain answer without a used line.", kb).text, "Plain answer without a used line.");
+  assert.equal(aiAnswer("Hi there.\nUSED: K1"), "Hi there.");
 });
