@@ -37,7 +37,7 @@ function Pill({ children, fg = '#3C3C43', bg = 'rgba(118,118,128,0.12)', dot }) 
 
 export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLead, onOpenLead, canFleet }) {
   const isCharter = segmentOf(lead) === 'charter';
-  const isLegal = segmentOf(lead) === 'legal';   // legalgroup.in (migration 166): no course, demo or fee quote
+  const isLegal = segmentOf(lead) === 'legal';   // legalgroup.in (migration 174): no course, demo or fee quote
   const simple = isCharter || isLegal;
   const closure = CLOSURE[isCharter ? 'charter' : isLegal ? 'legal' : 'aviation'];
   const trip = lead.charter_details || {};

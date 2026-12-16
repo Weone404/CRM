@@ -1,4 +1,4 @@
--- Undo 166. Legal Group leads must be removed or moved first, or the constraint will fail.
+-- Undo 174. Legal Group leads must be removed or moved first, or the constraint will fail.
 BEGIN;
 DROP FUNCTION IF EXISTS public.svc_ingest_legal_lead(jsonb);
 DROP FUNCTION IF EXISTS public.svc_legal_token_ok(text);

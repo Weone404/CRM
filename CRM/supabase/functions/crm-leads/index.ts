@@ -5,7 +5,7 @@
 //                           { status: "created" | "duplicate", lead_id }
 // POST /crm-leads/charter   bookmycharter.in server only. Header: Authorization: Bearer <charter token>.
 //                           { status, lead_id, reference } or 422 { detail: { errors: {...} } }
-// POST /crm-leads/legal     legalgroup.in server only (migration 166). Header: Authorization: Bearer <legal token>.
+// POST /crm-leads/legal     legalgroup.in server only (migration 174). Header: Authorization: Bearer <legal token>.
 //                           { status: "created" | "duplicate", lead_id } or 422 { detail }
 // GET|POST /crm-leads/justdial/<secret>   JustDial lead push (migration 149). One secret link per JustDial listing, given to
 //                           the JustDial account manager. Fields come as a query string, form or JSON (leadid, name, mobile,

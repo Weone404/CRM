@@ -1,4 +1,4 @@
--- 166: Legal Group (legalgroup.in) website enquiries -> CRM Leads, own "Legal Group" tab.
+-- 174: Legal Group (legalgroup.in) website enquiries -> CRM Leads, own "Legal Group" tab.
 --
 -- What it does
 --   1. Allows lead.segment = 'legal' (Pilot Training / Charter / Legal Group).
@@ -85,7 +85,7 @@ GRANT EXECUTE ON FUNCTION public.svc_ingest_legal_lead(jsonb), public.svc_legal_
 CREATE OR REPLACE FUNCTION crm_private.wa_on_lead() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
-  IF NEW.segment = 'legal' THEN RETURN NULL; END IF;   -- migration 166: no aviation/charter WhatsApp for law-firm enquiries
+  IF NEW.segment = 'legal' THEN RETURN NULL; END IF;   -- migration 174: no aviation/charter WhatsApp for law-firm enquiries
   BEGIN
     PERFORM crm_private.wa_intake('lead', NEW.id, NEW.name, NEW.phone, crm_private.wa_source_of(NEW.utm_source, NEW.segment), NEW.segment);
   EXCEPTION WHEN OTHERS THEN
