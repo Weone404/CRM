@@ -114,7 +114,10 @@
 
 /* One Leads list (LeadsHub.jsx) and Home's Today (TodayAgenda.jsx). Every tap target is at least 44 px on phones. */
 .lh-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(118,118,128,0.12); max-width: 420px; }
-.lh-seg-btn { min-height: 44px; border-radius: 11px; border: 0; background: transparent; font-size: 15px; font-weight: 600; color: #6E6E73; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; }
+/* Business switcher: one row for any number of businesses */
+.lh-seg[aria-label="Business"] { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); max-width: 600px; overflow-x: auto; scrollbar-width: none; }
+.lh-seg[aria-label="Business"]::-webkit-scrollbar { display: none; }
+.lh-seg-btn { min-height: 44px; white-space: nowrap; border-radius: 11px; border: 0; background: transparent; font-size: 15px; font-weight: 600; color: #6E6E73; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; }
 .lh-seg-btn[aria-selected="true"] { background: #fff; color: #1D1D1F; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
 .lh-seg-n { font-size: 12px; font-weight: 600; color: #8E8E93; }
 .lh-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -198,3 +201,6 @@
 .lh-sort { width: auto; max-width: none; }
 .lh-sort .lh-seg-btn { padding: 0 14px; font-size: 14px; }
 @media (min-width: 900px) { .lh-sort .lh-seg-btn { min-height: 36px; } }
+
+[aria-label="Business"] .lh-seg-btn { padding: 0 14px; }
+@media (max-width: 480px) { [aria-label="Business"] .lh-seg-btn { padding: 0 10px; font-size: 14px; gap: 5px; } }
