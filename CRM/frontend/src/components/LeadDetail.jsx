@@ -37,7 +37,9 @@ function Pill({ children, fg = '#3C3C43', bg = 'rgba(118,118,128,0.12)', dot }) 
 
 export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLead, onOpenLead, canFleet }) {
   const isCharter = segmentOf(lead) === 'charter';
-  const closure = CLOSURE[isCharter ? 'charter' : 'aviation'];
+  const isLegal = segmentOf(lead) === 'legal';   // legalgroup.in (migration 174): no course, demo or fee quote
+  const simple = isCharter || isLegal;
+  const closure = CLOSURE[isCharter ? 'charter' : isLegal ? 'legal' : 'aviation'];
   const trip = lead.charter_details || {};
   const { ws, reload } = useWorkspace('lead', lead.id);
 
@@ -65,6 +67,7 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
 
   const waText = isCharter
     ? `Hello ${lead.name}, this is Book My Charter regarding your charter enquiry ${charterRef(lead.id)} (${routeLine(trip)}${trip.departureDate ? `, ${formatTripDate(trip.departureDate)}` : ''}).`
+    : isLegal ? `Hello ${lead.name}, this is Legal Group regarding your enquiry on our website.`
     : `Hello ${lead.name}, this is We One Aviation regarding your enquiry.`;
 
   const tripRows = isCharter ? [
@@ -78,9 +81,11 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
 
   const src = organicSource(lead);
   const about = [
-    !isCharter && ['Course', lead.course_interest],
+    !simple && ['Course', lead.course_interest],
+    isLegal && ['Matter', lead.course_interest],
+    isLegal && ['Message', lead.last_note],
     lead.guardian_name && ['Guardian', lead.guardian_name],
-    !isCharter && ['Address', lead.address],
+    !simple && ['Address', lead.address],
     ['Came from', src.detail],
     ['Received', lead.created_at ? new Date(lead.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }) : null],
     ws?.owner && ['Looked after by', ws.owner.name],
@@ -119,10 +124,10 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
               <div className="grid gap-3 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.15fr)] items-start">
                 {/* right on desktop, first on phones: what to do now */}
                 <div className="space-y-3 min-w-0">
-                  <LeadWork ref={work} kind="lead" id={lead.id} isCharter={isCharter} lastNote={lead.last_note}
+                  <LeadWork ref={work} kind="lead" id={lead.id} isCharter={simple} lastNote={lead.last_note}
                     ws={ws} reloadWs={reload} onStatus={setStatus} onSaved={saved} />
                   {!lead.closure_outcome && (
-                    <Section icon="checkCircle" title="Final result" hint={isCharter ? 'When the booking is confirmed or lost for good.' : 'When the admission is done or lost for good.'} tone="#1C1C1E">
+                    <Section icon="checkCircle" title="Final result" hint={isCharter ? 'When the booking is confirmed or lost for good.' : isLegal ? 'When the client engages the firm, or the matter is declined.' : 'When the admission is done or lost for good.'} tone="#1C1C1E">
                       <div className="grid grid-cols-2 gap-2">
                         {[[closure.positive, '#34C759'], [closure.negative, '#8E8E93']].map(([o, c]) => (
                           <button key={o.value} type="button" className="lp-chip" disabled={closing} style={{ borderColor: c, color: c, background: '#fff' }} onClick={() => finalResult(o)}>{o.label}</button>
@@ -152,7 +157,7 @@ export default function LeadDetail({ lead, onClose, onContact, onRefresh, nextLe
                     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[14px]">
                       {about.map(([k, v]) => <div key={k} className="contents"><dt className="text-glass-secondary">{k}</dt><dd className="text-glass-primary break-words">{v}</dd></div>)}
                     </dl>
-                    {!isCharter && (
+                    {!simple && (
                       <button type="button" className="lp-btn lp-btn-soft w-full mt-3" onClick={() => setShowQuoteGen(true)}><Icon name="form" size={16} />Make a fee quote</button>
                     )}
                   </Section>

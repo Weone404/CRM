@@ -88,8 +88,9 @@ export default function Home({ employee, leads, followups, leadsReady, canAccess
     };
   }, [hub]);
   const nowSplit = useMemo(() => {
-    const a = (h.nowRows || []).filter(({ r }) => r.segment !== 'charter').length;
-    return { all: (h.nowRows || []).length, aviation: a, charter: (h.nowRows || []).length - a };
+    const a = (h.nowRows || []).filter(({ r }) => (r.segment || 'aviation') === 'aviation').length;
+    const c = (h.nowRows || []).filter(({ r }) => r.segment === 'charter').length;
+    return { all: (h.nowRows || []).length, aviation: a, charter: c, legal: (h.nowRows || []).length - a - c };
   }, [hub]);
   const site = useSiteSignals(canAccessAds);
   const go = onOpenTab || ((tab, section, params) => navigate(tab, section, params));
@@ -124,7 +125,7 @@ export default function Home({ employee, leads, followups, leadsReady, canAccess
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
         {showLeads && (
           <Stat title="To call now" value={h.ready ? fmt(nowSplit.all) : '…'}
-            note={!nowSplit.all ? 'All caught up' : nowSplit.charter ? `${nowSplit.aviation} Pilot Training · ${nowSplit.charter} Charter` : 'New, retries and overdue'}
+            note={!nowSplit.all ? 'All caught up' : nowSplit.charter || nowSplit.legal ? [`${nowSplit.aviation} Pilot Training`, nowSplit.charter && `${nowSplit.charter} Charter`, nowSplit.legal && `${nowSplit.legal} Legal`].filter(Boolean).join(' · ') : 'New, retries and overdue'}
             tone={nowSplit.all ? 'bad' : 'good'} onClick={() => go('leads', '', { status: 'now' })} />
         )}
         {showLeads && (
