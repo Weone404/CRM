@@ -13,6 +13,7 @@ import { confirmDialog } from './ui/dialogs';
 import { money, int } from '../utils/ads';
 import { showToast } from '../utils/toast';
 import { rpc, run, useLoad, Btn, Spinner } from './adsKit';
+import { livePoll } from '../utils/liveGate';
 
 const BILLING = 'https://ads.google.com/aw/billing/summary';
 const GREEN = '#1E7B34', RED = '#C4261D', ORANGE = '#B25E00', BLUE = '#007AFF';
@@ -359,8 +360,7 @@ export default function AdsGoogleHome({ go }) {
   const saving = ['approved', 'executing'].includes(h?.budget?.change?.status);
   useEffect(() => {
     if (!saving) return undefined;
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
+    return livePoll(load, 5000, { whenVisible: true });
   }, [saving, load]);
 
   const added = async () => {

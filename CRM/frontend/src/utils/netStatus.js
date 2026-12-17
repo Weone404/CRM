@@ -4,6 +4,8 @@
 //   2. Is the CRM server answering, and how fast?  (every real request is timed, plus a light health ping)
 // Nothing here blocks or slows a request: timings are recorded after the fact.
 
+import { isLive } from './liveGate';
+
 const SAMPLE_MAX = 12;          // rolling window of recent CRM requests
 const PING_EVERY_MS = 30000;    // only while the tab is visible and nothing else has talked to the server
 const SLOW_MS = 1200;           // median above this = "Slow"
@@ -126,7 +128,7 @@ export function startMonitoring({ url, apikey, fetchImpl }) {
   conn?.addEventListener?.('change', onConn);
 
   async function ping() {
-    if (!url || document.visibilityState !== 'visible' || !state.online) return;
+    if (!url || !isLive() || !state.online) return;   // a hidden or idle tab does not ping (saves Supabase data)
     if (Date.now() - state.lastOkAt < PING_EVERY_MS / 2 && state.samples.length) return;   // real traffic already tells us
     const started = performance.now();
     requestStarted();

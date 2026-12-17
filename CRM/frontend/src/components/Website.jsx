@@ -4,6 +4,7 @@ import { navigate, useRoute } from '../utils/route';
 import Icon from './icons';
 import { Trend, TrendLegend, Spark, Columns, Share, HBars, OpportunityMap, Vital } from './website/charts';
 import SitesHome, { rpc, edge, collect, useSites, SiteSheet, SiteMark, hostOf } from './website/Sites';
+import { livePoll } from '../utils/liveGate';
 
 // Google > Website: #/website shows a card per website (website/Sites.jsx); #/website/<tab>?site=<id> opens one website in
 // one calm screen (no site = the main website, so old links still work). Numbers come from Search Console, GA4, PageSpeed Insights,
@@ -493,8 +494,8 @@ function SiteDetail({ siteId, route }) {
     if (!o?.configured?.ga4) return undefined;
     let stop = false;
     const tick = () => { if (document.visibilityState === 'visible') edge({ jobs: ['live'], site: o.site_id }).then((r) => { if (!stop) setLive(r.live); }).catch(() => {}); };
-    tick(); const iv = setInterval(tick, 60000);
-    return () => { stop = true; clearInterval(iv); };
+    tick(); const off = livePoll(tick, 60000);
+    return () => { stop = true; off(); };
   }, [o?.configured?.ga4, o?.site_id]);
   const go = (to, q, filter) => {
     if (to === 'connections' || to === 'edit') { if (access?.is_admin && me) setEditing(true); else navigate('connections'); return; }

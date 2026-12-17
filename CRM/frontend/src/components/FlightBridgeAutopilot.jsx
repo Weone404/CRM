@@ -11,6 +11,7 @@ import { Switch } from './ui/AppleControls';
 import GlassPopover from './ui/GlassPopover';
 import LinkTile, { GoLink } from './ui/LinkTile';
 import { useRoute, setParams, navigate } from '../utils/route';
+import { livePoll } from '../utils/liveGate';
 
 // Email Auto-Pilot and the outreach Pipeline.
 // The engine on the Mac Mini does the sending (flightbridge/autosend.py): this screen only stores the owner's choices
@@ -463,7 +464,7 @@ export function AutoPilot({ isAdmin }) {
       }
     } catch (e) { if (!quiet || !loaded.current) showToast(e.message, 'error'); }    // background refresh stays quiet
   }, []);
-  useEffect(() => { load(); const t = setInterval(() => load(true), 15000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { load(); return livePoll(() => load(true), 30000); }, [load]);
 
   const save = async (patch, ok) => {
     setBusy(true);

@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { supabase } from '../backend/supabaseClient';
 import { showToast } from '../utils/toast';
+import { livePoll } from '../utils/liveGate';
 
 // ---------------------------------------------------------------- errors in plain words
 export function friendly(e) {
@@ -58,8 +59,7 @@ export function useLoad(fn, deps = [], { refreshMs = 0, onFocus = true } = {}) {
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (!refreshMs) return undefined;
-    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, refreshMs);
-    return () => clearInterval(t);
+    return livePoll(load, refreshMs);
   }, [load, refreshMs]);
   useEffect(() => {
     if (!onFocus) return undefined;

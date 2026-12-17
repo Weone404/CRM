@@ -1,6 +1,8 @@
 // Call-back and demo reminders, 10 minutes before (anywhere in the CRM, while it is open).
 //   A dark bar at the top with Call now, Open, Snooze 10 min; plus a browser alert and a short sound when allowed.
 //   Each reminder fires once across all open tabs (shared through localStorage); Snooze brings it back in 10 minutes.
+//   The list comes from the server at most every 5 minutes (10 when the tab is hidden), shared by all tabs;
+//   the 10-minute check itself runs on this device every 30 seconds, so reminders stay on time without network.
 import { useCallback, useEffect, useState } from 'react';
 import { rpc } from '../adsKit';
 import { navigate } from '../../utils/route';
@@ -13,6 +15,21 @@ const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}');
 const write = (m) => { try { localStorage.setItem(KEY, JSON.stringify(m)); } catch { /* private mode: in-tab only */ } };
 const keyOf = (x) => `${x.type}:${x.id}:${x.at}`;
 const TIME = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+
+const FEED = 'crm:today-cache';
+let mem = null;   // same list when localStorage is unavailable (private mode)
+const readFeed = () => { try { return JSON.parse(localStorage.getItem(FEED) || 'null') || mem; } catch { return mem; } };
+// Home's Today list also fills this, so a fresh load there saves the reminders a request.
+export const primeToday = (items) => { mem = { at: Date.now(), items }; try { localStorage.setItem(FEED, JSON.stringify(mem)); } catch { /* in-tab only */ } };
+async function todayItems() {
+  const c = readFeed();
+  const maxAge = (typeof document !== 'undefined' && document.visibilityState === 'visible' ? 5 : 10) * 60000;
+  if (c && Array.isArray(c.items) && Date.now() - c.at < maxAge) return c.items;
+  const x = await rpc('api_leads_today');
+  const items = Array.isArray(x) ? x : [];
+  primeToday(items);
+  return items;
+}
 
 export const reminderPermission = () => (typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported');
 export async function askReminders() {
@@ -40,7 +57,7 @@ export default function Reminders() {
   const [due, setDue] = useState([]);
   const check = useCallback(async () => {
     let items;
-    try { items = await rpc('api_leads_today'); } catch { return; }
+    try { items = await todayItems(); } catch { return; }
     const now = Date.now(); const seen = read(); let changed = false; const fresh = [];
     for (const x of Array.isArray(items) ? items : []) {
       if (!x.has_time || x.section === 'overdue') continue;
@@ -64,8 +81,8 @@ export default function Reminders() {
   }, []);
   useEffect(() => {
     check();
-    const i = setInterval(check, 60000);
-    const onStore = (e) => { if (e.key === KEY) check(); };
+    const i = setInterval(check, 30000);
+    const onStore = (e) => { if (e.key === KEY || e.key === FEED) check(); };
     window.addEventListener('storage', onStore);
     return () => { clearInterval(i); window.removeEventListener('storage', onStore); };
   }, [check]);

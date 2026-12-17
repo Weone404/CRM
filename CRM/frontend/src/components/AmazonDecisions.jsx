@@ -5,6 +5,7 @@ import { confirmDialog } from './ui/dialogs';
 import Icon from './icons';
 import { inr, diffRows, STATUS_STYLE, ageText, plain, FIELD_LABELS, DECISION_CATS, decisionCategory, changeFields } from '../utils/amazon';
 import { useRoute, setParams } from '../utils/route';
+import { livePoll } from '../utils/liveGate';
 
 // Decisions inbox, Live Claude chat, Morning summary and Mac connection for CRM > Amazon.
 // Built for the shop owner: one card per change with the product photo, old vs new, why, and three buttons.
@@ -438,7 +439,7 @@ export function Decisions({ access, onChange, openProduct }) {
   }, [status]);
   useEffect(() => { load(); }, [load]);
   const running = (fix?.waiting || 0) + (fix?.working || 0);
-  useEffect(() => { if (!running) return undefined; const t = setInterval(load, 10000); return () => clearInterval(t); }, [running, load]);
+  useEffect(() => { if (!running) return undefined; return livePoll(load, 10000, { whenVisible: true }); }, [running, load]);
   const refresh = () => { load(); onChange?.(); };
   const approve = async (c) => {
     let second = false;
@@ -667,8 +668,7 @@ export function ClaudeChat({ open, onClose, preset, goDecisions }) {
   const waiting = (d?.messages || []).some((m) => m.status === 'waiting' || m.status === 'working');
   useEffect(() => {
     if (!open) return undefined;
-    const t = setInterval(load, waiting ? 3000 : 15000);
-    return () => clearInterval(t);
+    return livePoll(load, waiting ? 3000 : 15000, { whenVisible: !!waiting });
   }, [open, waiting, load]);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [d?.messages?.length, open]);
   const submit = async () => {

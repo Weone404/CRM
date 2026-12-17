@@ -24,6 +24,7 @@ import SignalPill from './components/ui/SignalPill';
 import ErrorBoundary from './components/ui/ErrorBoundary';
 import Home from './components/Home';
 import { markSynced } from './utils/netStatus';
+import { livePoll } from './utils/liveGate';
 
 // Code-split everything that isn't needed for the first paint. Each of these
 // tabs/modals now ships as its own chunk fetched on demand, so a Sales user
@@ -197,8 +198,8 @@ export default function App() {
     let live = true;
     const pull = () => { if (document.visibilityState !== 'visible') return; import('./components/adsKit').then((m) => m.rpc('api_wa_overview'))
       .then((o) => { if (live) setWaNeeds(o?.needs_human || 0); }, () => {}); };
-    pull(); const i = setInterval(pull, 60000);
-    return () => { live = false; clearInterval(i); };
+    pull(); const stop = livePoll(pull, 60000);
+    return () => { live = false; stop(); };
   }, [canAccessWa]);
   // Leads > Meta Leads: the same records as Meta Ads > Leads (people who filled the Meta lead form), counted here for the tab.
   const [metaCount, setMetaCount] = useState(null);
@@ -207,8 +208,8 @@ export default function App() {
     let live = true;
     const pull = () => import('./components/adsKit').then((m) => m.rpc('api_ads_lead_board', { p_platform: 'meta', p_limit: 1 }))
       .then((b) => { if (live) setMetaCount(b?.stats || null); }, () => {});
-    pull(); const i = setInterval(pull, 60000);
-    return () => { live = false; clearInterval(i); };
+    pull(); const stop = livePoll(pull, 60000);
+    return () => { live = false; stop(); };
   }, [canAccessAds, routeTab]);
   const canAccessLeads = department === 'Admin' || department === 'Sales';
   const canAccessDirectory = department === 'Admin';
@@ -230,14 +231,14 @@ export default function App() {
   useEffect(() => {
     if (!employee) return undefined;
     syncNow();
-    // Refresh every minute while the CRM is on screen; a hidden tab does not poll (saves battery and server load).
-    const interval = setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 60000);
+    // Refresh while someone is using the CRM; a hidden or idle tab does not poll (saves Supabase data). Back = refresh at once.
+    const stopPoll = livePoll(syncNow, 120000);   // full lead list: every 2 min while someone is using the CRM
     // Coming back to the tab or back online: refresh straight away if the data is older than 20 s.
     const back = () => { if (document.visibilityState === 'visible' && Date.now() - lastSyncRef.current > 20000) syncNow(); };
     document.addEventListener('visibilitychange', back);
     window.addEventListener('online', back);
     return () => {
-      clearInterval(interval); clearTimeout(retryRef.current.timer);
+      stopPoll(); clearTimeout(retryRef.current.timer);
       document.removeEventListener('visibilitychange', back); window.removeEventListener('online', back);
     };
   }, [employee]);

@@ -5,6 +5,7 @@ import { confirmDialog } from './ui/dialogs';
 import Icon from './icons';
 import { Modal } from './AmazonDecisions';
 import { inr, ageText } from '../utils/amazon';
+import { livePoll } from '../utils/liveGate';
 
 // CRM > Amazon > Keywords and Competitors.
 // Keywords: ideas from the competitors ranked above us, Claude (spellings, related, gifting), festivals, and your own.
@@ -373,8 +374,7 @@ export function Keywords({ goDecisions }) {
   const [group, setGroup] = useState('');
   useEffect(() => { // ideas from Claude arrive in the background
     if (!data?.claude_running) return undefined;
-    const t = setInterval(load, 8000);
-    return () => clearInterval(t);
+    return livePoll(load, 8000, { whenVisible: true });
   }, [data?.claude_running, load]);
   const add = async (e) => {
     e.preventDefault();

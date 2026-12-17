@@ -5,6 +5,7 @@ import { navigate } from '../utils/route';
 import { promptDialog } from './ui/dialogs';
 import { rpc, run, Btn, friendly } from './adsKit';
 import Icon from './icons';
+import { livePoll } from '../utils/liveGate';
 
 // Setup checklist for Google Ads and Meta Ads (Admin). Every step says what to do, gives the exact text to copy and
 // the page to paste it in, and has Check Now. Steps are checked automatically every 30 s while this page is open.
@@ -192,8 +193,7 @@ export default function AdsSetup({ platform, edge, st, check }) {
   const [checking, setChecking] = useState(false);
   const now = async () => { setChecking(true); try { await check(); } finally { setChecking(false); } };
   useEffect(() => {                                       // re-check every 30 s while the page is visible
-    const t = setInterval(() => { if (document.visibilityState === 'visible') check(); }, 30000);
-    return () => clearInterval(t);
+    return livePoll(check, 30000);
   }, [check]);
   const p = progress(platform, st);
   useEffect(() => { if (open === null && p.first) setOpen(p.first.id); }, [p.first, open]);

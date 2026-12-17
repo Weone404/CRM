@@ -7,6 +7,7 @@ import { confirmDialog, promptDialog } from './ui/dialogs';
 import Icon from './icons';
 import { money } from '../utils/ads';
 import { rpc, run, Btn } from './adsKit';
+import { livePoll } from '../utils/liveGate';
 
 const Chip = ({ children, fg = '#3C3C43', bg = 'rgba(118,118,128,0.14)' }) => (
   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: bg, color: fg }}>{children}</span>
@@ -382,7 +383,7 @@ export default function AdsAutopilot() {
     try { setD(await rpc('api_ads_autopilot')); setErr(''); } catch (e) { setErr(e.message); }
     try { setS(await rpc('api_ads_autopilot_status')); } catch { setS(null); }   // extra panel; the tab works without it
   }, []);
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { load(); return livePoll(load, 30000); }, [load]);
   if (err) return <div className="glass-card p-3 text-sm" style={{ color: '#C4261D' }}>{err}</div>;
   if (!d) return <div className="text-center text-glass-muted py-10 text-sm">Loading…</div>;
   const stop = async () => {

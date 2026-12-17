@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { navigate } from '../../utils/route';
 import { ago, Pill, rpc, STATUS, Ticks } from './kit';
+import { livePoll } from '../../utils/liveGate';
 
 export default function LeadWhatsApp({ leadId }) {
   const [d, setD] = useState(null);
@@ -12,8 +13,8 @@ export default function LeadWhatsApp({ leadId }) {
     let live = true;
     const pull = () => rpc('api_wa_lead_panel', { p_lead: leadId }).then((x) => { if (live) setD(x); }, () => {});
     pull();
-    const t = setInterval(() => { if (document.visibilityState === 'visible') pull(); }, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = livePoll(pull, 30000);
+    return () => { live = false; stop(); };
   }, [leadId]);
   if (!d) return <PhoneSend leadId={leadId} />;
   const [label, tone] = STATUS[d.status] || STATUS.bot;

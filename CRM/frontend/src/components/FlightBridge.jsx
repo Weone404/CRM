@@ -12,6 +12,7 @@ import { confirmDialog, promptDialog, choiceDialog, alertDialog } from './ui/dia
 import AppleSelect from './ui/AppleSelect';
 import LinkTile, { GoLink } from './ui/LinkTile';
 import { useRoute, navigate, setParams } from '../utils/route';
+import { livePoll } from '../utils/liveGate';
 
 // FlightBridge partnership module (Admin only). This screen records human decisions.
 // It never sends email: the central FlightBridge service runs compliance checks and is the only sender.
@@ -766,7 +767,7 @@ function ListCard({ l, uploads, onUploaded }) {
 function OfficialLists() {
   const [uploads, setUploads] = useState([]);
   const load = useCallback(() => call('/register-uploads').then(setUploads, () => {}), []);
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { load(); return livePoll(load, 30000); }, [load]);
   return (
     <div className="glass-card p-4 space-y-3">
       <div>
@@ -791,7 +792,7 @@ function Settings() {
     try { setError(null); const [i, a] = await Promise.all([call('/integrations'), call('/automation')]); setData(i); setAuto(a); }
     catch (e) { setError(e.message); }
   }, []);
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { load(); return livePoll(load, 30000); }, [load]);
   const saveSettings = async (patch) => {
     try { await call('/integrations-settings', { method: 'POST', body: JSON.stringify({ ...data.settings, ...patch }) }); showToast('Saved', 'success'); load(); }
     catch (e) { showToast(e.message, 'error'); }
@@ -868,7 +869,7 @@ export default function FlightBridge() {
   const [error, setError] = useState(null);
   const [supp, setSupp] = useState({ scope: 'contact', value: '', reason: 'manual' });
   const [ap, setAp] = useState(null);
-  useEffect(() => { const t = setInterval(() => call('/send-autopilot').then(setAp).catch(() => {}), 30000); return () => clearInterval(t); }, []);
+  useEffect(() => livePoll(() => call('/send-autopilot').then(setAp).catch(() => {}), 30000), []);
 
   const load = useCallback(async () => {
     try {

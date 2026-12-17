@@ -12,6 +12,7 @@ import { useRoute, setParams } from '../utils/route';
 import { historyOf, useWorkspace } from './leads/LeadPlanner';
 import LeadWork, { LeadWorkBar } from './leads/LeadWork';
 import { confirmDialog } from './ui/dialogs';
+import { livePoll } from '../utils/liveGate';
 
 const PIPES = [['pilot_training', 'Pilot Training'], ['charter', 'Charter']];
 const STAGE_TONE = {
@@ -91,7 +92,7 @@ export default function AdsLeads({ access, platform, inLeads }) {
   useEffect(() => { rpc('api_ads_staff').then(setStaff, () => setStaff([])); }, []);
   useEffect(() => { const i = setInterval(() => tick((n) => n + 1), 60000); return () => clearInterval(i); }, []);   // timers
   // New form fills arrive from Meta every few minutes: refresh quietly while the board is open (not while a lead is open).
-  useEffect(() => { if (open) return undefined; const i = setInterval(() => { if (!document.hidden) load(); }, 30000); return () => clearInterval(i); }, [load, open]);
+  useEffect(() => { if (open) return undefined; return livePoll(load, 60000); }, [load, open]);
 
   const s = board?.stats || {};
   const stages = board?.stages || [];

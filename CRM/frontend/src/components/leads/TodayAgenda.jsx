@@ -8,8 +8,9 @@ import { rpc } from '../adsKit';
 import { navigate } from '../../utils/route';
 import { showToast } from '../../utils/toast';
 import { telHref } from './hub';
-import { reminderPermission, askReminders } from './Reminders';
+import { reminderPermission, askReminders, primeToday } from './Reminders';
 import './leads.css';
+import { livePoll } from '../../utils/liveGate';
 
 const TIME = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
 const DAY = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' });
@@ -30,13 +31,8 @@ export default function TodayAgenda({ onCount }) {
   const [allOverdue, setAllOverdue] = useState(false);
   const [perm, setPerm] = useState(reminderPermission());
   const timers = useRef({});
-  const load = useCallback(() => rpc('api_leads_today').then((x) => setItems(Array.isArray(x) ? x : []), () => setItems((v) => v || [])), []);
-  useEffect(() => {
-    load();
-    const i = setInterval(() => { if (!document.hidden) load(); }, 60000);
-    window.addEventListener('focus', load);
-    return () => { clearInterval(i); window.removeEventListener('focus', load); };
-  }, [load]);
+  const load = useCallback(() => rpc('api_leads_today').then((x) => { const v = Array.isArray(x) ? x : []; primeToday(v); setItems(v); }, () => setItems((v) => v || [])), []);
+  useEffect(() => { load(); return livePoll(load, 120000); }, [load]);
   // leaving Home saves any Done still waiting for Undo
   useEffect(() => () => { Object.values(timers.current).forEach((t) => { clearTimeout(t.timer); t.commit(); }); }, []);
 

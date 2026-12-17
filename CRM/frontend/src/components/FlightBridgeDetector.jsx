@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { apiFetch } from '../api';
 import { countryName, timeAgo } from '../utils/country';
 import LinkTile from './ui/LinkTile';
+import { livePoll } from '../utils/liveGate';
 
 // FlightBridge AI > School Detector: the whole-world search, live.
 // The engine (Mac Mini) searches the world square by square inside Google's free monthly allowance. This screen shows
@@ -111,14 +112,11 @@ export default function FlightBridgeDetector() {
   const loaded = useRef(false);
   const refresh = useCallback(() => load().then((x) => { fails.current = 0; loaded.current = true; setD(x); setErr(''); }, (e) => {
     fails.current += 1;
-    if (!loaded.current || fails.current >= 3) setErr(/load failed|failed to fetch|abort|network/i.test(e.message) ? 'No connection. Retrying every 20 seconds.' : e.message);
+    if (!loaded.current || fails.current >= 3) setErr(/load failed|failed to fetch|abort|network/i.test(e.message) ? 'No connection. Retrying every 30 seconds.' : e.message);
   }), []);
   useEffect(() => {
     refresh();
-    const t = setInterval(() => { if (!document.hidden) refresh(); }, 20000);
-    const onVis = () => { if (!document.hidden) refresh(); };          // catch up as soon as the phone wakes
-    document.addEventListener('visibilitychange', onVis);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+    return livePoll(refresh, 30000);   // catches up as soon as the phone wakes
   }, [refresh]);
 
   const points = useMemo(() => d?.points || [], [d]);

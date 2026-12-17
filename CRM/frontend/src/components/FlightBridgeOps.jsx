@@ -3,6 +3,7 @@ import { apiFetch } from '../api';
 import { showToast } from '../utils/toast';
 import { countryName } from '../utils/country';
 import AppleSelect from './ui/AppleSelect';
+import { livePoll } from '../utils/liveGate';
 
 // FlightBridge areas, automation and team, inside the CRM.
 
@@ -171,7 +172,7 @@ function explain(err) {
 export function Automation({ isAdmin }) {
   const [d, setD] = useState(null);
   const load = useCallback(() => call('/automation').then(setD, (e) => showToast(e.message, 'error')), []);
-  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { load(); return livePoll(load, 30000); }, [load]);
   const go = async (kind) => { if (await run({ kind })) load(); };
   if (!d) return <div className="text-sm text-glass-muted">Loading…</div>;
   const last = d.runs[0];

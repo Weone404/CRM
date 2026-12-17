@@ -6,6 +6,7 @@ import Icon from './icons';
 import { Modal } from './AmazonDecisions';
 import { Designer } from './AmazonDesigner';
 import { ScenePicker, Guide } from './AmazonStudioScenes';
+import { livePoll } from '../utils/liveGate';
 
 // CRM > Amazon > Studio (part 1: photos).
 // Your real diary photos -> the Mac checks them -> cut-out (2 options) -> main photo on pure white / clean colour swatch
@@ -133,7 +134,7 @@ export function Studio({ access, goDecisions }) {
   }, [sku]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setD(null); load(); try { if (sku) localStorage.setItem('studio.sku', sku); } catch { /* private mode */ } }, [sku]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = (d?.jobs || []).some((j) => ['waiting', 'working'].includes(j.status));
-  useEffect(() => { if (!running) return undefined; const t = setInterval(load, 4000); return () => clearInterval(t); }, [running, load]);
+  useEffect(() => { if (!running) return undefined; return livePoll(load, 4000, { whenVisible: true }); }, [running, load]);
 
   const upload = async (files) => {
     if (!files?.length) return;

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { rpc } from '../adsKit';
 import { whenIso } from '../../utils/leadPlan';
+import { livePoll } from '../../utils/liveGate';
 
 let cache = null; let cachedAt = 0; let inflight = null;
 const subs = new Set();
@@ -27,10 +28,10 @@ export function useLeadsHub(refreshKey, enabled = true) {
   useEffect(() => { if (enabled) reload(Boolean(cache)); }, [refreshKey, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!enabled) return undefined;
-    const i = setInterval(() => { if (!document.hidden) reload(true); }, 30000);
+    const stop = livePoll(() => reload(true), 60000);
     const f = () => reload(false);
     window.addEventListener('focus', f);
-    return () => { clearInterval(i); window.removeEventListener('focus', f); };
+    return () => { stop(); window.removeEventListener('focus', f); };
   }, [reload, enabled]);
   return { data, error, reload };
 }
