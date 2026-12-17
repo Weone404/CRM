@@ -1,0 +1,11 @@
+# Cloudflare Pages headers (same as vercel.json, plus long caching for hashed build files).
+/sw.js
+  Cache-Control: no-cache
+  Service-Worker-Allowed: /
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: no-cache
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
