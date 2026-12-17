@@ -194,7 +194,9 @@ function PostSheet({ id, onClose, onChanged }) {
           {p && mode === 'read' && <>
             <div className="bl-facts">
               {p.meta_description && <div><span>Description</span>{p.meta_description}</div>}
-              <div><span>Address</span>/blog/{p.slug}{p.lang === 'hi' ? ' (Hindi)' : ''}</div>
+              <div><span>Address</span>{p.status === 'live' && p.site_url
+                ? <a className="text-[var(--accent)] break-all" href={new URL(p.path, p.site_url).toString()} target="_blank" rel="noopener noreferrer">{p.path}</a>
+                : <span className="break-all">{p.path || `/blog/${p.slug}`}</span>}{p.lang === 'hi' ? ' (Hindi)' : ''}{p.replaces_page ? ' · rewrites the existing page' : ''}</div>
               {p.primary_keyword && <div><span>Keyword</span>{p.primary_keyword}</div>}
               <div><span>Byline</span>{p.author_name || '—'}{p.reviewer_name ? ` · reviewed by ${p.reviewer_name}` : ''}</div>
               {p.approval_kind && <div><span>Approved</span>{p.approval_kind === 'timeout' ? 'automatically after the review window' : p.approval_kind === 'auto' ? 'automatically after checks' : `by ${p.approved_by_name || 'approver'}`}{p.approved_at ? ` · ${when(p.approved_at)}` : ''}</div>}
@@ -291,7 +293,7 @@ export function AgentSettingsTab({ siteId }) {
     approval_mode: f.approval_mode, review_hours: Number(f.review_hours), approver_id: f.approver_id || '',
     new_posts_per_week: Number(f.new_posts_per_week), refreshes_per_week: Number(f.refreshes_per_week), languages: f.languages,
     run_day: f.run_day, publish_time_ist: f.publish_time_ist, topic_focus: f.topic_focus || '', banned_topics: f.banned_topics || '',
-    house_rules: f.house_rules || '', ...(d.is_admin ? { compliance_profile: f.compliance_profile } : {}),
+    house_rules: f.house_rules || '', blog_path: f.blog_path || '/blog', ...(d.is_admin ? { compliance_profile: f.compliance_profile } : {}),
   });
   const num = (k, min, max) => <input type="number" inputMode="numeric" min={min} max={max} className="glass-input w-24" disabled={!edit} value={f[k]} onChange={(e) => set(k, e.target.value)} />;
   return (
@@ -328,6 +330,10 @@ export function AgentSettingsTab({ siteId }) {
           <label className="flex items-center gap-2">New posts a week {num('new_posts_per_week', 0, 7)}</label>
           <label className="flex items-center gap-2">Refreshed posts a week {num('refreshes_per_week', 0, 7)}</label>
         </div>
+        <label className="flex flex-col gap-1">Posts address on the website
+          <input className="glass-input font-mono text-[13px]" disabled={!edit} value={f.blog_path || ''} maxLength={40} spellCheck={false}
+            onChange={(e) => set('blog_path', e.target.value.toLowerCase().replace(/[^a-z0-9/-]/g, ''))} placeholder="/blog" data-testid="blog-path" />
+          <span className="text-[12px] text-glass-secondary">English posts open at {f.blog_path || '/blog'}/post-name{(f.languages || []).includes('hi') ? `, Hindi at /hi${f.blog_path || '/blog'}/post-name` : ''}.</span></label>
         <div className="flex gap-4" role="group" aria-label="Languages">
           {[['en', 'English'], ['hi', 'Hindi']].map(([k, l]) => (
             <label key={k} className="bl-radio"><input type="checkbox" disabled={!edit} checked={(f.languages || []).includes(k)}

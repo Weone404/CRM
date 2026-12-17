@@ -21,10 +21,11 @@ async function rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}):
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Live = { post_id: string; site_id: string; slug: string; lang: string };
-type Tick = { live: Live[]; sites: Record<string, { name: string; url: string; revalidate_url: string | null }>; revalidate_secret: string; indexnow_key: string };
+type Tick = { live: Live[]; sites: Record<string, { name: string; url: string; revalidate_url: string | null; blog_path?: string }>; revalidate_secret: string; indexnow_key: string };
 
-function pageUrl(site: string, slug: string, lang: string) {
-  return new URL(`${lang === "hi" ? "/hi" : ""}/blog/${slug}`, site).toString();
+// English /<blog_path>/<slug>, Hindi /hi/<blog_path>/<slug> (blog_path is per site: /insights, /guides, /blog).
+function pageUrl(site: string, slug: string, lang: string, blogPath = "/blog") {
+  return new URL(`${lang === "hi" ? "/hi" : ""}${blogPath}/${slug}`, site).toString();
 }
 
 async function check(url: string, tries = 4) {
@@ -43,11 +44,11 @@ async function check(url: string, tries = 4) {
 async function publishSite(tick: Tick, siteId: string, posts: Live[]) {
   const site = tick.sites[siteId];
   const steps: string[] = [];
-  const urls = posts.map((p) => pageUrl(site.url, p.slug, p.lang));
+  const urls = posts.map((p) => pageUrl(site.url, p.slug, p.lang, site.blog_path));
   if (site.revalidate_url) {
     try {
       const r = await fetch(site.revalidate_url, { method: "POST", headers: { "content-type": "application/json", "x-revalidate-secret": tick.revalidate_secret },
-        body: JSON.stringify({ paths: urls.map((u) => new URL(u).pathname).concat(["/blog", "/sitemap.xml"]) }), signal: AbortSignal.timeout(20000) });
+        body: JSON.stringify({ paths: urls.map((u) => new URL(u).pathname).concat([site.blog_path || "/blog", "/sitemap.xml"], posts.some((p) => p.lang === "hi") ? [`/hi${site.blog_path || "/blog"}`] : []) }), signal: AbortSignal.timeout(20000) });
       steps.push(`asked the website to refresh (${r.status})`);
     } catch (e) { steps.push(`website refresh failed: ${e instanceof Error ? e.message : e}`); }
   } else steps.push("no refresh endpoint set, the page appears within an hour");
