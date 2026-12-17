@@ -5,6 +5,7 @@ import Icon from './icons';
 import { Trend, TrendLegend, Spark, Columns, Share, HBars, OpportunityMap, Vital } from './website/charts';
 import SitesHome, { rpc, edge, collect, useSites, SiteSheet, SiteMark, hostOf } from './website/Sites';
 import { livePoll } from '../utils/liveGate';
+import Pages from './website/Pages';
 
 // Google > Website: #/website shows a card per website (website/Sites.jsx); #/website/<tab>?site=<id> opens one website in
 // one calm screen (no site = the main website, so old links still work). Numbers come from Search Console, GA4, PageSpeed Insights,
@@ -464,7 +465,7 @@ function Leads({ o }) {
 }
 
 // ---------------------------------------------------------------- page
-const TABS = [['overview', 'Overview'], ['searches', 'Google searches'], ['ai', 'AI visibility'], ['health', 'Speed & health'], ['leads', 'Leads']];
+const TABS = [['overview', 'Overview'], ['searches', 'Google searches'], ['ai', 'AI visibility'], ['health', 'Speed & health'], ['pages', 'Pages & content'], ['leads', 'Leads']];
 
 // #/website = all websites; #/website/<tab>?site=<id> = one website (an old link without a site opens the main website).
 export default function Website() {
@@ -553,8 +554,9 @@ function SiteDetail({ siteId, route }) {
       {o && tab === 'searches' && <Searches key={`${route.params.f || ''}|${route.params.q || ''}`} siteId={siteId} initialFilter={route.params.f} initialQ={route.params.q} />}
       {o && tab === 'ai' && <Ai o={o} canRun={access?.can_run} reload={load} siteId={siteId} />}
       {o && tab === 'health' && <Health o={o} />}
+      {o && tab === 'pages' && <Pages siteId={o.site_id || siteId} site={(o.site || '').replace(/\/?$/, '/')} canRun={access?.can_run} />}
       {o && tab === 'leads' && <Leads o={o} />}
-      <p className="m-0 text-xs text-glass-secondary">Sources: Google Search Console, Google Analytics 4, PageSpeed Insights (Chrome UX Report + Lighthouse), Search Console URL Inspection, Bing Webmaster Tools export, and a direct check of the site.</p>
+      <p className="m-0 text-xs text-glass-secondary">Sources: Google Search Console, Google Analytics 4, PageSpeed Insights (Chrome UX Report + Lighthouse), Search Console URL Inspection, Bing Webmaster Tools export, a direct check of the site, and advocate sign-offs recorded here.</p>
       {editing && me && <SiteSheet site={me} info={list} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); showToast('Saved', 'success'); load(); loadList(); }} />}
     </div>
   );
