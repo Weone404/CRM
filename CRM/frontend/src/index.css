@@ -776,3 +776,10 @@ input[type="datetime-local"].glass-input { color-scheme: light; }
   .drow-btns { order: 2; }
   .drow-mark { order: 3; text-align: right; padding-right: 4px; }
 }
+
+/* Business Profile screens: entrance, live dot, growing bars. The global reduced-motion rule above stills all of it. */
+@keyframes gbp-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.gbp-rise { animation: gbp-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes gbp-pulse { 0% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0.55); } 70% { box-shadow: 0 0 0 7px rgba(52, 199, 89, 0); } 100% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0); } }
+.gbp-live { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--green); animation: gbp-pulse 2s ease-out infinite; flex-shrink: 0; }
+.gbp-bar { transition: width 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }

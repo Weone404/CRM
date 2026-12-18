@@ -1,17 +1,44 @@
-import { useCallback, useEffect, useState } from 'react';
-import { supabase } from '../../backend/supabaseClient';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../backend/supabaseClient';
 import { showToast } from '../../utils/toast';
 import { navigate } from '../../utils/route';
 import Icon from '../icons';
 import { Switch } from '../ui/AppleControls';
 
-// Google > Websites > <site> > Business Profile: the agent team (migration 183). Everything ships OFF: the Orchestrator and each
-// agent are switched on here by an Admin. The agents only read and propose; nothing here edits the profile on Google.
+// Google > Websites > <site> > Business Profile: the agent team (migrations 183, 188). The Orchestrator and each agent are switched
+// on here by an Admin. Only the Profile editor changes Google, and only safe fields (description, extra categories, hours); every
+// edit it makes is listed under Agents > Edits on Google with a one-tap Undo. Name, address, phone and main category are never touched.
 
 async function rpc(fn, args) {
   const { data, error } = await supabase.rpc(fn, args);
   if (error) throw new Error(error.message);
   return data;
+}
+// Calls an Edge Function as the signed-in user.
+async function call(fnName, body) {
+  const { data } = await supabase.auth.getSession();
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/${fnName}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${data.session?.access_token || ''}` },
+    body: JSON.stringify(body),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.detail || `Request failed (${res.status})`);
+  return out;
+}
+const reduceMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+// A number that counts up from 0 when it first shows (or shows at once when the user prefers less motion).
+export function CountUp({ value, ms = 900 }) {
+  const n = value == null || Number.isNaN(Number(value)) ? null : Number(value);
+  const [v, setV] = useState(n == null || reduceMotion() ? n : 0);
+  const raf = useRef(0);
+  useEffect(() => {
+    if (n == null || reduceMotion()) { setV(n); return undefined; }
+    const t0 = performance.now();
+    const step = (t) => { const k = Math.min(1, (t - t0) / ms); setV(Math.round(n * (1 - (1 - k) ** 3))); if (k < 1) raf.current = requestAnimationFrame(step); };
+    raf.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf.current);
+  }, [n, ms]);
+  return <>{v == null ? '—' : v.toLocaleString('en-IN')}</>;
 }
 const fmt = (n) => (n == null || Number.isNaN(Number(n)) ? '—' : Number(n).toLocaleString('en-IN'));
 const when = (t) => (t ? new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : 'never');
@@ -59,6 +86,38 @@ function AgentSettings({ a, onSaved }) {
     </div>
   );
 }
+// ---------------------------------------------------------------- Edits on Google (Profile editor)
+function EditsFeed({ d, reload }) {
+  const admin = d.access?.is_admin;
+  const [busy, setBusy] = useState(0);
+  const edits = (d.actions || []).filter((a) => a.kind?.startsWith('edit_') && a.kind !== 'edit_undo' && a.status === 'done');
+  const undo = async (a) => {
+    if (!window.confirm(`Put this back on Google as it was before?\n\n${a.title}`)) return;
+    setBusy(a.id);
+    try { await call('crm-gbp-agents', { jobs: ['undo'], action: a.id }); showToast('Put back on Google', 'success'); reload(); } catch (e) { showToast(e.message, 'error'); }
+    setBusy(0);
+  };
+  return (
+    <Card title="Edits on Google" hint="Made by the Profile editor without waiting for approval: description, extra categories and opening hours only, at most once per 14 days each. Every edit can be put back once.">
+      {!edits.length ? <p className="m-0 text-sm text-glass-secondary">No edit yet. The editor runs with the Orchestrator every morning at 6:35 AM.</p> : (
+        <ol className="m-0 p-0 list-none relative">
+          {edits.map((a, i) => (
+            <li key={a.id} className="gbp-rise relative pl-6 py-2.5 border-t border-[var(--hairline)] first:border-t-0" style={{ animationDelay: `${i * 60}ms` }}>
+              <span className="absolute left-0 top-[18px] h-2.5 w-2.5 rounded-full" style={{ background: a.payload?.undone_at ? 'var(--gray)' : 'var(--green)' }} />
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[14px] font-semibold text-glass-primary">{a.title}</span>
+                {a.payload?.undone_at ? <Chip>Put back</Chip> : <Chip tone="good">Live on Google</Chip>}
+                <span className="ml-auto text-[12px] text-glass-secondary">{when(a.decided_at || a.created_at)}</span>
+              </div>
+              {a.detail && <p className="m-0 mt-1 text-[13px] text-glass-secondary line-clamp-3">{a.detail}</p>}
+              {a.kind === 'edit_description' && a.payload?.text && <div className="mt-2 rounded-[12px] p-3 bg-[var(--surface-sunken)] text-[13px] text-glass-primary whitespace-pre-wrap">{a.payload.text}</div>}
+              {admin && !a.payload?.undone_at && <div className="mt-2"><Btn disabled={busy === a.id} onClick={() => undo(a)}><Icon name="refresh" size={13} />{busy === a.id ? 'Putting back…' : 'Undo'}</Btn></div>}
+            </li>))}
+        </ol>)}
+    </Card>
+  );
+}
+
 export function AgentsView({ d, reload }) {
   const admin = d.access?.is_admin;
   const master = d.agents.find((a) => a.key === 'master');
@@ -76,7 +135,7 @@ export function AgentsView({ d, reload }) {
       <section className="glass-card p-5 flex flex-wrap items-center gap-4" style={{ background: master.enabled ? 'rgba(52,199,89,0.06)' : 'rgba(120,120,128,0.06)' }}>
         <span className="h-11 w-11 rounded-[12px] inline-flex items-center justify-center text-white shrink-0" style={{ background: 'linear-gradient(160deg, #3D9BFF, #0A63CE)' }}><Icon name="sparkles" size={20} /></span>
         <div className="min-w-0 flex-1">
-          <div className="text-[16px] font-semibold text-glass-primary">Orchestrator {master.enabled ? <Chip tone="good">On</Chip> : <Chip>Paused</Chip>}</div>
+          <div className="text-[16px] font-semibold text-glass-primary inline-flex items-center gap-2">{master.enabled && <span className="gbp-live" aria-hidden="true" />}Orchestrator {master.enabled ? <Chip tone="good">On</Chip> : <Chip>Paused</Chip>}</div>
           <div className="text-[13px] text-glass-secondary">{master.role}</div>
           <div className="text-[12px] text-glass-secondary mt-0.5">Runs every morning at 6:35 AM · last {when(master.last_run_at)}{master.last_summary ? ` · ${master.last_summary}` : ''}</div>
         </div>
@@ -84,12 +143,13 @@ export function AgentsView({ d, reload }) {
         <Switch on={master.enabled} disabled={!admin} label="Orchestrator" onChange={(on) => flip(master, on)} />
       </section>
       {!master.enabled && <p className="m-0 text-[13px] text-glass-secondary">While the Orchestrator is paused nothing runs, even for agents switched on below.</p>}
+      <EditsFeed d={d} reload={reload} />
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))' }}>
-        {team.map((a) => (
-          <section key={a.key} className="glass-card p-4">
+        {team.map((a, i) => (
+          <section key={a.key} className="glass-card p-4 gbp-rise" style={{ animationDelay: `${i * 45}ms` }}>
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-semibold text-glass-primary">{a.name} <span className="text-[12px] font-normal text-glass-secondary">· {a.every}</span></div>
+                <div className="text-[15px] font-semibold text-glass-primary inline-flex items-center gap-2">{a.enabled && master.enabled && <span className="gbp-live" title="Working" aria-label="Working" />}{a.name} <span className="text-[12px] font-normal text-glass-secondary">· {a.every}</span></div>
                 <div className="text-[13px] text-glass-secondary">{a.role}</div>
               </div>
               <Switch size="sm" on={a.enabled} disabled={!admin} label={a.name} onChange={(on) => flip(a, on)} />
@@ -108,7 +168,7 @@ export function AgentsView({ d, reload }) {
 
 // ---------------------------------------------------------------- Actions
 const TIER = { owner: ['You do this', 'warn'], approve: ['Needs approval', 'blue'], info: ['For your information', 'muted'] };
-const AGENT = { analyst: 'Analyst', demand: 'Search demand', content: 'Content', reputation: 'Reputation', guardian: 'Profile guardian', competitor: 'Competitor', website: 'Website link', policy: 'Policy check', research: 'Researcher' };
+const AGENT = { editor: 'Profile editor', analyst: 'Analyst', demand: 'Search demand', content: 'Content', reputation: 'Reputation', guardian: 'Profile guardian', competitor: 'Competitor', website: 'Website link', policy: 'Policy check', research: 'Researcher' };
 function ActionCard({ a, canRun, reload }) {
   const [busy, setBusy] = useState(false);
   const [links, setLinks] = useState(a.payload?.manual || null);
@@ -177,7 +237,25 @@ export function ActionsView({ d, reload }) {
 export function CompetitorsView({ d, reload }) {
   const rows = (d.competitors || []).filter((c) => !c.hidden);
   const set = async (c, patch) => { try { await rpc('api_gbp_competitor_set', { p_place: c.place_id, p_pinned: patch.pinned ?? null, p_hidden: patch.hidden ?? null }); reload(); } catch (e) { showToast(e.message, 'error'); } };
+  const [grown, setGrown] = useState(false);
+  useEffect(() => { const t = requestAnimationFrame(() => setGrown(true)); return () => cancelAnimationFrame(t); }, []);
+  const race = [...(d.me ? [{ place_id: 'me', name: d.me.title, reviews: d.me.reviews, rating: d.me.rating, me: true }] : []), ...rows]
+    .filter((c) => c.reviews != null).sort((a, b) => Number(b.reviews) - Number(a.reviews)).slice(0, 8);
+  const meRank = [...(d.me ? [{ reviews: d.me.reviews, me: true }] : []), ...rows].filter((c) => c.reviews != null).sort((a, b) => Number(b.reviews) - Number(a.reviews)).findIndex((c) => c.me) + 1;
+  if (d.me && !race.some((c) => c.me)) race.push({ place_id: 'me', name: d.me.title, reviews: d.me.reviews, rating: d.me.rating, me: true });
+  const top = Math.max(1, ...race.map((c) => Number(c.reviews)));
   return (
+    <div className="flex flex-col gap-4">
+    {race.length > 1 && <Card title="Review race" hint={meRank ? `You are number ${meRank} of ${rows.length + 1} by Google review count. Reviews are the clearest public signal of trust for nearby searches.` : 'By Google review count.'}>
+      <ul className="m-0 p-0 list-none flex flex-col gap-2">
+        {race.map((c, i) => (
+          <li key={c.place_id} className="gbp-rise grid items-center gap-3" style={{ gridTemplateColumns: 'minmax(0, 210px) 1fr 70px', animationDelay: `${i * 50}ms` }}>
+            <span className={`text-[13px] truncate ${c.me ? 'font-semibold text-glass-primary' : 'text-glass-secondary'}`}>{c.name}</span>
+            <span className="h-2.5 rounded-full bg-[var(--surface-sunken)] overflow-hidden"><span className="gbp-bar block h-full rounded-full" style={{ width: grown ? `${(100 * Number(c.reviews)) / top}%` : 0, background: c.me ? 'var(--accent)' : 'rgba(120,120,128,0.45)', transitionDelay: `${i * 50}ms` }} /></span>
+            <span className="text-[13px] text-right tabular-nums text-glass-primary"><CountUp value={c.reviews} /></span>
+          </li>))}
+      </ul>
+    </Card>}
     <Card title="You and nearby rivals" hint={d.setup?.places_key ? 'Updated weekly by the Competitor agent from Google Places. Review numbers are Google’s public counts.' : 'No Places API key yet: see Setup. Until then the agent has nothing to compare.'}>
       <div className="overflow-x-auto"><table className="w-full text-sm">
         <thead><tr className="text-left text-[12px] text-glass-secondary"><th className="py-2 pr-3 font-medium">Business</th><th className="py-2 pr-3 font-medium">Rating</th><th className="py-2 pr-3 font-medium">Reviews</th><th className="py-2 pr-3 font-medium">New in ~4 weeks</th><th /></tr></thead>
@@ -195,6 +273,7 @@ export function CompetitorsView({ d, reload }) {
           {!rows.length && <tr><td colSpan={5} className="py-3 text-glass-secondary">No rivals stored yet.</td></tr>}
         </tbody></table></div>
     </Card>
+    </div>
   );
 }
 

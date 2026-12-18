@@ -3,7 +3,7 @@ import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../backend/
 import { showToast } from '../../utils/toast';
 import { navigate, setParams } from '../../utils/route';
 import Icon from '../icons';
-import { useBrain, AgentsView, ActionsView, CompetitorsView, FactsView, SetupView } from './BusinessBrain';
+import { useBrain, CountUp, AgentsView, ActionsView, CompetitorsView, FactsView, SetupView } from './BusinessBrain';
 
 // Google > Websites > <site> > Business Profile (migration 179). LOCKED until connected: only the connect checklist shows
 // until the OAuth client is saved, a Google login is signed in, Google has approved the project, this website's profile is
@@ -238,12 +238,12 @@ function Unlocked({ d, reload }) {
     <div className="flex flex-col gap-4" data-testid="gbp-unlocked">
       {draft != null && <Composer d={d} draft={draft} onClose={() => setDraft(null)} onSent={() => { setDraft(null); reload(); }} />}
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-        {METRICS.map(([k, label]) => {
+        {METRICS.map(([k, label], i) => {
           const c = pct(t[k], pv[k]);
           return (
-            <div key={k} className="glass-card p-4">
+            <div key={k} className="glass-card p-4 gbp-rise" style={{ animationDelay: `${i * 70}ms` }}>
               <div className="text-[12px] text-glass-secondary">{label}</div>
-              <div className="text-[24px] font-semibold leading-tight text-glass-primary">{fmt(t[k])}</div>
+              <div className="text-[30px] font-semibold leading-tight tracking-tight tabular-nums text-glass-primary"><CountUp value={t[k]} /></div>
               <div className="text-[12px]" style={{ color: c == null || c === 0 ? 'var(--label-2)' : c > 0 ? '#1E7B34' : '#A42219' }}>{c == null ? 'no earlier data' : c === 0 ? 'same as before' : `${c > 0 ? '↑' : '↓'} ${Math.abs(c)}% vs the 28 days before`}</div>
             </div>);
         })}
