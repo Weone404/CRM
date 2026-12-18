@@ -7,9 +7,10 @@
 //   https://syytqcadmtgowckdnbqh.supabase.co/functions/v1/crm-gbp-oauth
 // The refresh token never leaves this function and Vault.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { URL_, asUser, cors, json, HttpError, rpc } from "../_shared/ads_deno.ts";
+import { asUser, cors, json, HttpError, rpc } from "../_shared/ads_deno.ts";
 
-const REDIRECT = `${URL_}/functions/v1/crm-gbp-oauth`;
+// Exactly as registered in Google Cloud (We One Ads > Clients > Google Ads > Authorized redirect URIs).
+const REDIRECT = "https://syytqcadmtgowckdnbqh.supabase.co/functions/v1/crm-gbp-oauth";
 const SCOPE = "https://www.googleapis.com/auth/business.manage openid email";
 const FALLBACK = "https://crm.weoneaviation.in";
 

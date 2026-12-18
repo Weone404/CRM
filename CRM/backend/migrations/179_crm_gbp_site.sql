@@ -142,7 +142,7 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE status = 'connected'), bool_or(status = 'waiting_google'),
          jsonb_agg(jsonb_build_object('label', label, 'status', status, 'error', error)) FILTER (WHERE status IN ('needs_signin', 'api_off', 'no_access', 'error'))
     INTO n_conn, n_ok, waiting, errs FROM public.gbp_connection;
-  SELECT max(day) INTO d1 FROM public.gbp_metric_daily WHERE location_id = ANY (ids);
+  SELECT max(day) INTO d1 FROM public.gbp_metric_daily WHERE location_id = ANY (ids) AND value > 0;
 
   steps := jsonb_build_array(
     jsonb_build_object('key', 'client', 'done', has_client),
