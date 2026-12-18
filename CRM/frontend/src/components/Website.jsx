@@ -6,6 +6,7 @@ import { Trend, TrendLegend, Spark, Columns, Share, HBars, OpportunityMap, Vital
 import SitesHome, { rpc, edge, collect, useSites, SiteSheet, SiteMark, hostOf } from './website/Sites';
 import { livePoll } from '../utils/liveGate';
 import { BlogsTab, AgentsTab, AgentSettingsTab } from './website/Blogs';
+import BusinessProfileTab from './website/BusinessProfile';
 
 // Google > Website: #/website shows a card per website (website/Sites.jsx); #/website/<tab>?site=<id> opens one website in
 // one calm screen (no site = the main website, so old links still work). Numbers come from Search Console, GA4, PageSpeed Insights,
@@ -465,7 +466,7 @@ function Leads({ o }) {
 }
 
 // ---------------------------------------------------------------- page
-const TABS = [['overview', 'Overview'], ['blogs', 'Blogs'], ['searches', 'Google searches'], ['ai', 'AI visibility'], ['health', 'Speed & health'], ['leads', 'Leads'], ['agents', 'Agents'], ['agent-settings', 'Agent settings']];
+const TABS = [['overview', 'Overview'], ['blogs', 'Blogs'], ['searches', 'Google searches'], ['ai', 'AI visibility'], ['health', 'Speed & health'], ['leads', 'Leads'], ['gbp', 'Business Profile'], ['agents', 'Agents'], ['agent-settings', 'Agent settings']];
 
 // #/website = all websites; #/website/<tab>?site=<id> = one website (an old link without a site opens the main website).
 export default function Website() {
@@ -555,6 +556,7 @@ function SiteDetail({ siteId, route }) {
       {o && tab === 'ai' && <Ai o={o} canRun={access?.can_run} reload={load} siteId={siteId} />}
       {o && tab === 'health' && <Health o={o} />}
       {o && tab === 'leads' && <Leads o={o} />}
+      {o && tab === 'gbp' && <BusinessProfileTab siteId={o.site_id} returned={route.params.gbp} />}
       {o && tab === 'blogs' && <BlogsTab siteId={o.site_id} />}
       {o && tab === 'agents' && <AgentsTab siteId={o.site_id} />}
       {o && tab === 'agent-settings' && <AgentSettingsTab siteId={o.site_id} />}

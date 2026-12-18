@@ -677,6 +677,18 @@ function Manage({ o, reload }) {
     } catch (e) { showToast(e.message, 'error'); }
     await reload(); setBusy('');
   };
+  // One-click sign-in (migration 179, crm-gbp-oauth): Google's page opens, then comes back to this screen.
+  const signIn = async () => {
+    setBusy('oauth');
+    try {
+      const { data } = await supabase.auth.getSession();
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/crm-gbp-oauth`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${data.session?.access_token || ''}` }, body: JSON.stringify({}) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.detail || (res.status === 404 ? 'Google sign-in is not deployed yet' : `Request failed (${res.status})`));
+      window.location.assign(out.url);
+    } catch (e) { showToast(e.message, 'error'); setBusy(''); }
+  };
   const add = async (name, tok) => {
     setBusy('add');
     try {
@@ -705,7 +717,9 @@ function Manage({ o, reload }) {
   return (
     <div className="flex flex-col gap-5">
       <Section id="logins" title="Google logins" hint="Each login is a Google user who owns or manages one or more Business Profiles. Add as many as you need."
-        action={a.is_admin && !adding ? <button type="button" className="glass-btn min-h-[36px] px-3.5 text-[13px] inline-flex items-center gap-1.5" onClick={() => setAdding(true)}><Icon name="plus" size={14} />Add a Google login</button> : null}>
+        action={a.is_admin && !adding ? <span className="flex flex-wrap gap-2 justify-end">
+          <button type="button" disabled={busy === 'oauth'} className="glass-btn min-h-[36px] px-3.5 text-[13px] inline-flex items-center gap-1.5" onClick={signIn}><Icon name="plus" size={14} />{busy === 'oauth' ? 'Opening Google…' : 'Sign in with Google'}</button>
+          <button type="button" className="glass-btn-ghost min-h-[36px] px-3 text-[13px]" onClick={() => setAdding(true)}>Paste a token instead</button></span> : null}>
         {adding && <div className="pb-4"><TokenForm withName busy={busy === 'add'} onSave={add} onCancel={() => setAdding(false)} />
           <p className="m-0 mt-2 text-[12px] text-glass-secondary max-w-xl">The token must be made with the CRM's own Google OAuth client, by a Google user who is an owner or manager of the profile, with the permission <span className="font-mono">https://www.googleapis.com/auth/business.manage</span>.</p></div>}
         {!conns.length && !adding && <p className="m-0 text-sm text-glass-secondary">No Google login yet.{a.is_admin ? ' Add the one that owns or manages your Business Profile.' : ' An Admin can add one.'}</p>}
@@ -776,6 +790,14 @@ export default function GoogleBusiness() {
     catch (e) { setErr(e.message); }
   }, [loc, days, key]);
   useEffect(() => { setO(cache.get(key) || null); load(); }, [key, load]);
+  useEffect(() => {          // back from Google's sign-in page (crm-gbp-oauth)
+    const g = route.params.gbp;
+    if (!g) return;
+    navigate('gbp', 'manage', {}, { replace: true });
+    if (g !== 'connected') { showToast(g === 'cancelled' ? 'Google sign-in was cancelled' : `Google sign-in did not finish (${g})`, 'error'); return; }
+    showToast('Google login connected. Checking it with Google now…', 'success');
+    edge(['discover']).then((r) => { const x = r.results?.discover; showToast(x?.detail || 'Checked', x?.status === 'ok' ? 'success' : 'error'); }).catch((e) => showToast(e.message, 'error')).finally(() => { cache.clear(); load(); });
+  }, [route.params.gbp]);   // eslint-disable-line react-hooks/exhaustive-deps
   const go = (section, extra) => navigate('gbp', section === 'overview' ? '' : section, { p: loc || undefined, d: days === 28 ? undefined : days, ...(extra || {}) });
   const refresh = async () => {
     const problems = [];
@@ -791,6 +813,7 @@ export default function GoogleBusiness() {
   const current = tracked.find((l) => l.id === o?.selected);
   const lastRun = o ? ['discover', 'sync', 'reviews'].map((j) => o.runs?.[j]?.at).filter(Boolean).sort().pop() : null;   // collecting, not sending replies
   const s = o?.setup || {};
+  const unlocked = Number(s.connected) > 0 && !!s.has_data;     // locked until connected: only Overview (the checklist) and Profiles & logins open
   const who = current ? current.title : tracked.length === 1 ? tracked[0].title : tracked.length ? `All ${tracked.length} profiles` : 'No profile yet';
   return (
     <div className="flex flex-col gap-4" data-testid="gbp">
@@ -818,18 +841,19 @@ export default function GoogleBusiness() {
       <div role="tablist" aria-label="Google My Business sections" className="flex flex-wrap gap-1 border-b border-[var(--hairline)]">
         {TABS.map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => go(k)}
-            className={`min-h-[42px] px-3.5 -mb-px border-b-2 text-sm ${tab === k ? 'border-[var(--accent)] text-[var(--accent)] font-semibold' : 'border-transparent text-glass-secondary'}`}>{l}</button>
+            className={`min-h-[42px] px-3.5 -mb-px border-b-2 text-sm inline-flex items-center gap-1 ${tab === k ? 'border-[var(--accent)] text-[var(--accent)] font-semibold' : 'border-transparent text-glass-secondary'}`}>
+            {o && !unlocked && k !== 'overview' && k !== 'manage' && <Icon name="lock" size={12} />}{l}</button>
         ))}
       </div>
       {err && !o && <div role="alert" className="glass-card p-5 text-sm">{err} <button type="button" className="text-[var(--accent)] font-medium ml-2" onClick={load}>Try again</button></div>}
       {!o && !err && <div className="glass-card p-5 text-sm text-glass-secondary">Loading…</div>}
-      {o && tab !== 'manage' && (NEEDS_PROFILE.includes(tab) ? !Number(s.tracked) : !s.has_data) && <Setup o={o} isAdmin={o.access?.is_admin} />}
-      {o && tab === 'health' && Number(s.tracked) > 0 && <Health o={o} stamp={lastRun} />}
-      {o && tab === 'posts' && Number(s.tracked) > 0 && <Posts o={o} stamp={lastRun} />}
-      {o && tab === 'photos' && Number(s.tracked) > 0 && <Photos o={o} stamp={lastRun} />}
-      {o && tab === 'overview' && s.has_data && <Overview o={o} go={go} />}
-      {o && tab === 'words' && s.has_data && <Words o={o} />}
-      {o && tab === 'reviews' && s.has_data && <Reviews o={o} filter={route.params.f} go={go} stamp={lastRun} />}
+      {o && tab !== 'manage' && (!unlocked || (NEEDS_PROFILE.includes(tab) ? !Number(s.tracked) : !s.has_data)) && <Setup o={o} isAdmin={o.access?.is_admin} />}
+      {o && unlocked && tab === 'health' && Number(s.tracked) > 0 && <Health o={o} stamp={lastRun} />}
+      {o && unlocked && tab === 'posts' && Number(s.tracked) > 0 && <Posts o={o} stamp={lastRun} />}
+      {o && unlocked && tab === 'photos' && Number(s.tracked) > 0 && <Photos o={o} stamp={lastRun} />}
+      {o && unlocked && tab === 'overview' && s.has_data && <Overview o={o} go={go} />}
+      {o && unlocked && tab === 'words' && s.has_data && <Words o={o} />}
+      {o && unlocked && tab === 'reviews' && s.has_data && <Reviews o={o} filter={route.params.f} go={go} stamp={lastRun} />}
       {o && tab === 'manage' && <Manage o={o} reload={load} />}
       <p className="m-0 text-xs text-glass-secondary">Source: Google Business Profile (Performance API and reviews). Google reports people, not page loads, and publishes with a delay of a few days.</p>
     </div>
