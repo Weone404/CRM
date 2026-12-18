@@ -107,7 +107,7 @@ function Locked({ d, busy, run, reload }) {
         <span className="h-10 w-10 rounded-[12px] inline-flex items-center justify-center shrink-0 bg-[var(--surface-sunken)] text-glass-secondary"><Icon name="lock" size={19} /></span>
         <div className="min-w-0">
           <div className="text-[15px] font-semibold text-glass-primary">Business Profile is locked until it is connected</div>
-          <div className="text-[13px] text-glass-secondary">{done} of {steps.length} done{next ? ` · next: ${next.title.toLowerCase()}` : ''}. Nothing here can post or change anything on Google until every step is green.</div>
+          <div className="text-[13px] text-glass-secondary">{done} of {steps.length} done{next ? ` · Next: ${next.title}` : ''}. Nothing here can post or change anything on Google until every step is green.</div>
         </div>
       </div>
       <Section title="Connect Google Business Profile" action={canRun && st.signin?.done ? <Btn disabled={!!busy} onClick={() => run('all', async () => { await gbpJobs(['discover']); })}><Icon name="refresh" size={13} />{busy === 'all' ? 'Checking…' : 'Check all'}</Btn> : null}>
