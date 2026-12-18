@@ -556,7 +556,7 @@ function SiteDetail({ siteId, route }) {
       {o && tab === 'ai' && <Ai o={o} canRun={access?.can_run} reload={load} siteId={siteId} />}
       {o && tab === 'health' && <Health o={o} />}
       {o && tab === 'leads' && <Leads o={o} />}
-      {o && tab === 'gbp' && <BusinessProfileTab siteId={o.site_id} returned={route.params.gbp} />}
+      {o && tab === 'gbp' && <BusinessProfileTab siteId={o.site_id} returned={route.params.gbp} view={route.params.v} />}
       {o && tab === 'blogs' && <BlogsTab siteId={o.site_id} />}
       {o && tab === 'agents' && <AgentsTab siteId={o.site_id} />}
       {o && tab === 'agent-settings' && <AgentSettingsTab siteId={o.site_id} />}

@@ -3,6 +3,7 @@ import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../../backend/
 import { showToast } from '../../utils/toast';
 import { navigate, setParams } from '../../utils/route';
 import Icon from '../icons';
+import { useBrain, AgentsView, ActionsView, CompetitorsView, FactsView, SetupView } from './BusinessBrain';
 
 // Google > Websites > <site> > Business Profile (migration 179). LOCKED until connected: only the connect checklist shows
 // until the OAuth client is saved, a Google login is signed in, Google has approved the project, this website's profile is
@@ -283,7 +284,31 @@ function Unlocked({ d, reload }) {
 
 // ---------------------------------------------------------------- the tab
 const tabCache = new Map();
-export default function BusinessProfileTab({ siteId, returned }) {
+const VIEWS = [['overview', 'Overview'], ['actions', 'Actions'], ['agents', 'Agents'], ['competitors', 'Competitors'], ['facts', 'Business facts'], ['setup', 'Setup']];
+function Team({ siteId, view, overview }) {
+  const { d, err, load } = useBrain(siteId);
+  const v = VIEWS.some(([k]) => k === view) ? view : 'overview';
+  const open = (d?.actions || []).filter((a) => a.status === 'proposed').length;
+  return (
+    <div className="flex flex-col gap-4">
+      <div role="tablist" aria-label="Business Profile sections" className="inline-flex flex-wrap self-start p-0.5 rounded-[10px] bg-[var(--surface-sunken)]">
+        {VIEWS.map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={v === k} type="button" onClick={() => navigate('website', 'gbp', { site: siteId, v: k === 'overview' ? undefined : k })}
+            className={`min-h-[34px] px-3 rounded-[8px] text-[13px] ${v === k ? 'bg-white shadow-sm font-semibold text-glass-primary' : 'text-glass-secondary'}`}>{l}{k === 'actions' && open ? ` ${open}` : ''}</button>))}
+      </div>
+      {v === 'overview' && overview}
+      {v !== 'overview' && err && !d && <div role="alert" className="glass-card p-5 text-sm">{/api_gbp_brain/.test(err) ? 'The agent team needs database update 183 first.' : err}</div>}
+      {v !== 'overview' && !d && !err && <div className="glass-card p-5 text-sm text-glass-secondary">Loading…</div>}
+      {d && !d.denied && v === 'actions' && <ActionsView d={d} reload={load} />}
+      {d && !d.denied && v === 'agents' && <AgentsView d={d} reload={load} />}
+      {d && !d.denied && v === 'competitors' && <CompetitorsView d={d} reload={load} />}
+      {d && !d.denied && v === 'facts' && <FactsView d={d} reload={load} />}
+      {d && !d.denied && v === 'setup' && <SetupView d={d} reload={load} placeId={d.me?.place_id} />}
+    </div>
+  );
+}
+
+export default function BusinessProfileTab({ siteId, returned, view }) {
   const [d, setD] = useState(tabCache.get(siteId) || null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
@@ -307,5 +332,5 @@ export default function BusinessProfileTab({ siteId, returned }) {
   if (err && !d) return <div role="alert" className="glass-card p-5 text-sm">{/function .*api_gbp_site/i.test(err) ? 'Business Profile needs database update 179 first.' : err}</div>;
   if (!d) return <div className="glass-card p-5 text-sm text-glass-secondary">Loading…</div>;
   if (d.denied) return <div className="glass-card p-5 text-sm text-glass-secondary">You do not have access to Google Business Profile. An Admin can give it.</div>;
-  return d.unlocked ? <Unlocked d={d} reload={load} /> : <Locked d={d} busy={busy} run={run} reload={load} />;
+  return d.unlocked ? <Team siteId={d.site.id} view={view} overview={<Unlocked d={d} reload={load} />} /> : <Locked d={d} busy={busy} run={run} reload={load} />;
 }

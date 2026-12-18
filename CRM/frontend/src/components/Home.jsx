@@ -3,6 +3,7 @@ import Icon from './icons';
 import { navigate } from '../utils/route';
 import TodayAgenda from './leads/TodayAgenda';
 import { AwaitingCard } from './website/Blogs';
+import { GbpHomeCard } from './website/BusinessBrain';
 const FleetBrief = lazy(() => import('./fleet/FleetBrief'));
 const TendersBrief = lazy(() => import('./tenders/TendersBrief'));
 import { useLeadsHub, statusLine } from './leads/hub';
@@ -119,6 +120,7 @@ export default function Home({ employee, leads, followups, leadsReady, canAccess
 
       {showLeads && <TodayAgenda />}
       <AwaitingCard />
+      <GbpHomeCard />
 
       {canFleet && <Suspense fallback={null}><FleetBrief go={go} /></Suspense>}
       {canTenders && <Suspense fallback={null}><TendersBrief go={go} /></Suspense>}
