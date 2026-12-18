@@ -87,7 +87,7 @@ function buildGroups(o) {
   const fbRows = new Map((o?.fb || []).map((r) => [r.name, r]));
 
   const groups = [
-    { id: 'google', name: 'Google', summary: 'Google Ads, Search Console, GA4',
+    { id: 'google', name: 'Google', summary: 'Google Ads, Search Console, GA4, Places',
       tests: [{ label: 'Test Google Ads', run: () => edge('ads-sync', { jobs: ['test'] }), line: testLine(tests.test_google), bad: tests.test_google && tests.test_google.status !== 'ok' },
         { label: 'Check website data', run: () => edge('ads-sync', { jobs: ['site_signals'] }), line: tests.site_signals ? `Last check ${when(tests.site_signals.at)}: ${tests.site_signals.detail || tests.site_signals.status}` : 'Not checked yet', bad: gaEmpty }],
       items: [
@@ -99,7 +99,9 @@ function buildGroups(o) {
         { id: 'site:gsc', store: 'site', name: 'gsc', label: 'Search Console site', kind: 'id', hint: 'sc-domain:weoneaviation.in or https://weoneaviation.in/', value: site.gsc_url },
         { id: 'site:ga4', store: 'site', name: 'ga4', label: 'GA4 property ID', kind: 'id', hint: 'Digits only (GA4 Admin > Property details)', value: site.ga4_property,
           warn: gaEmpty ? 'Connected but returns no visitor data: check it is the property for weoneaviation.in' : '' },
-      ].map((i) => (i.store === 'site' ? { ...i, set: !!i.value } : { ...i, ...st('ads', i.name) })) },
+        { id: 'gbp:places', store: 'gbp', name: 'places_key', label: 'Places API key (Business Profile competitors)', kind: 'secret', optional: true,
+          hint: 'Starts with AIza. Project We One Ads, restricted to Places API (New), 20 Text Search a day', ...(o?.gbp?.places_key || { set: false }) },
+      ].map((i) => (i.store === 'site' ? { ...i, set: !!i.value } : i.store === 'gbp' ? i : { ...i, ...st('ads', i.name) })) },
     { id: 'meta', name: 'Meta', summary: 'Ad account, Page, lead forms, Pixel',
       tests: [{ label: 'Test Meta', run: () => edge('ads-sync', { jobs: ['test'] }), line: testLine(tests.test_meta), bad: tests.test_meta && tests.test_meta.status !== 'ok' }],
       notes: pixelMissing ? ['No Meta Pixel on the ad account yet, so website audiences can’t be built.'] : [],
@@ -164,6 +166,7 @@ async function saveItem(item, value, o) {
     return rpc('api_ads_site_settings_save', { p_gsc_url: item.name === 'gsc' ? v : (s.gsc_url || ''), p_ga4_property: item.name === 'ga4' ? v : (s.ga4_property || '') });
   }
   if (item.store === 'av') return rpc('api_av_gsa_key_save', { p_key: v });
+  if (item.store === 'gbp') return rpc('api_gbp_places_key_save', { p_key: v });
   if (item.store === 'td') return rpc('api_td_credentials_save', { p_login_id: item.name === 'login_id' ? v : null, p_password: item.name === 'password' ? v : null });
   if (item.store === 'ai') return rpc('ai_integration_set', { provider: item.name, api_key: v, enabled: true });
   if (item.store === 'fb') return fb(`/integrations/${item.name}`, 'POST', { value: v });
@@ -177,6 +180,7 @@ async function saveItem(item, value, o) {
 async function removeItem(item) {
   if (item.store === 'ads') return rpc('api_ads_secret_delete', { p_name: item.name });
   if (item.store === 'amz') return rpc('api_vault_amz_remove', { p_name: item.name });
+  if (item.store === 'gbp') return rpc('api_gbp_places_key_remove');
   if (item.store === 'td') return rpc('api_td_credentials_remove', { p_which: item.name });
   if (item.store === 'av') return rpc('api_av_gsa_key_remove');
   if (item.store === 'ai') return rpc('ai_integration_delete', { provider: item.name });
