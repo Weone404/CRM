@@ -73,7 +73,7 @@ export function statusLine(r, max = 3) {
   let tone; let title; let sub;
   switch (r.state) {
     case 'invalid': tone = 'red'; title = `Invalid · ${INVALID[r.invalid_reason] || 'not a real enquiry'}`; sub = 'Reopens if they enquire again'; break;
-    case 'customer': tone = 'green'; title = r.label || (charter ? 'Booking confirmed' : 'Admission done'); sub = 'Customer'; break;
+    case 'customer': tone = 'green'; title = r.label || (r.segment === 'legal' ? 'Matter accepted' : charter ? 'Booking confirmed' : 'Admission done'); sub = r.segment === 'legal' ? 'Client' : 'Customer'; break;
     case 'not_interested': tone = 'grey'; title = `Not interested${r.lost_reason ? ` · ${r.lost_reason}` : ''}`; sub = 'Closed · reopens if they enquire again'; break;
     case 'unreachable': tone = 'grey'; title = `Unreachable after ${max} tries`; sub = 'Reopens if they enquire again'; break;
     case 'not_reachable': tone = 'orange'; title = `Not reachable · ${r.attempts || 1} of ${max} tries`; sub = when ? `Next try ${when}` : 'No retry planned'; break;

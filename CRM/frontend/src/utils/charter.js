@@ -56,9 +56,17 @@ export const CLOSURE = {
     positive: { value: 'booking_confirmed', label: 'Booking Confirmed', plural: 'Bookings Confirmed' },
     negative: { value: 'booking_lost', label: 'Booking Lost', plural: 'Bookings Lost' },
   },
+  // Legal Group (segment 'legal', migration 166) reuses the charter outcome values in the database, so the
+  // leads hub's "customer" state works unchanged; only the words differ.
+  legal: {
+    positive: { value: 'booking_confirmed', label: 'Matter Accepted', plural: 'Matters Accepted' },
+    negative: { value: 'booking_lost', label: 'Matter Declined', plural: 'Matters Declined' },
+  },
 };
 
-export const closureLabel = (outcome) => {
+export const closureLabel = (outcome, segment) => {
+  const own = CLOSURE[segment];
+  if (own) { if (own.positive.value === outcome) return own.positive.label; if (own.negative.value === outcome) return own.negative.label; }
   for (const seg of Object.values(CLOSURE)) {
     if (seg.positive.value === outcome) return seg.positive.label;
     if (seg.negative.value === outcome) return seg.negative.label;
