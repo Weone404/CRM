@@ -42,6 +42,7 @@ def get_fb_employee(credentials: HTTPAuthorizationCredentials = Depends(security
         raise HTTPException(status_code=401, detail="Could not validate credentials")
     return {"id": str(row[0]), "name": row[1], "phone": row[2], "email": row[3], "department": row[4], "active": row[5]}
 from database import get_db
+import flightbridge_inbox as fb_inbox
 
 router = APIRouter(prefix="/api/flightbridge", tags=["flightbridge"])
 
@@ -123,6 +124,12 @@ def summary(emp=Depends(require_member)):
         out["kill_switches"] = {r[0]: r[1] for r in cur.fetchall()}
         cur.execute("SELECT count(*) FROM flightbridge.suppression")
         out["suppressions"] = cur.fetchone()[0]
+        try:
+            cur.execute(_INBOX_COUNTS_SQL)
+            out["inbox"] = dict(zip(("replies", "new", "auto", "bounces"), cur.fetchone()))
+        except psycopg.errors.UndefinedColumn:  # migration 190 not applied yet
+            conn.rollback()
+            out["inbox"] = None
     return out
 
 
@@ -425,24 +432,141 @@ def approve_template(template_id: str, emp=Depends(require_admin)):
 
 # ---------------------------------------------------------------- inbox
 @router.get("/inbox")
-def inbox(risk: Optional[str] = None, unmatched: bool = False, limit: int = 100, emp=Depends(require_member)):
+def inbox(box: str = "replies", risk: Optional[str] = None, unmatched: bool = False, limit: int = 100, emp=Depends(require_member)):
+    """Inbound email in three plain boxes: 'replies' (real messages from schools), 'auto' (automatic replies)
+    and 'bounces' (emails that never arrived). Replies: new (not opened) first, then newest; done ones last."""
     limit = max(1, min(limit, 300))
-    where, args = ["m.direction='inbound'"], []
+    if box not in fb_inbox.BOXES:
+        box = "replies"
+    where = ["m.direction='inbound'",
+             {"replies": "NOT m.is_bounce AND NOT m.is_auto_reply", "auto": "m.is_auto_reply AND NOT m.is_bounce", "bounces": "m.is_bounce"}[box]]
+    args = []
     if risk in ("GREEN", "AMBER", "RED"):
         where.append("k.risk=%s"); args.append(risk)
     if unmatched:
         where.append("m.match_method='unmatched'")
+    order = "(m.done_at IS NOT NULL), (m.seen_at IS NOT NULL), m.occurred_at DESC" if box == "replies" else "m.occurred_at DESC"
     with _SchemaGuard(), get_db() as conn:
         cur = conn.cursor()
-        cur.execute(f"""SELECT m.id, m.thread_id, m.from_address, m.subject, left(m.body_text, 600) AS preview, m.occurred_at,
-                               m.match_method, m.is_bounce, m.is_auto_reply, m.is_unsubscribe, k.intent, k.risk, k.confidence,
-                               k.signals, k.injection, o.name AS org_name, o.country
+        cur.execute(f"""SELECT m.id, m.thread_id, m.from_address, m.subject, m.body_text, m.occurred_at, m.match_method,
+                               m.is_bounce, m.is_auto_reply, m.is_unsubscribe, m.seen_at, m.done_at,
+                               k.intent, k.signals, k.injection, d.extracted_questions,
+                               o.id AS org_id, o.name AS org_name, o.country,
+                               (SELECT a.id FROM flightbridge.approval_task a WHERE a.draft_id = d.id ORDER BY a.created_at DESC LIMIT 1) AS task_id,
+                               (SELECT a.status FROM flightbridge.approval_task a WHERE a.draft_id = d.id ORDER BY a.created_at DESC LIMIT 1) AS task_status
                           FROM flightbridge.email_message m
                      LEFT JOIN flightbridge.ai_classification k ON k.message_id = m.id
+                     LEFT JOIN LATERAL (SELECT * FROM flightbridge.ai_draft x WHERE x.inbound_message_id = m.id
+                                         ORDER BY x.created_at DESC LIMIT 1) d ON true
                           JOIN flightbridge.email_thread t ON t.id = m.thread_id
                      LEFT JOIN flightbridge.organisation o ON o.id = t.org_id
-                         WHERE {' AND '.join(where)} ORDER BY m.occurred_at DESC LIMIT %s""", (*args, limit))
-        return _rows(cur)
+                         WHERE {' AND '.join(where)} ORDER BY {order} LIMIT %s""", (*args, limit))
+        return [_inbox_item(r) for r in _rows(cur)]
+
+
+def _inbox_item(r: dict, full: bool = False) -> dict:
+    """One inbound message, in plain words, for the list (full=True keeps their whole text)."""
+    box = fb_inbox.box_of(r["is_bounce"], r["is_auto_reply"])
+    words = fb_inbox.own_words(r.get("body_text"))
+    item = {
+        "id": str(r["id"]), "thread_id": str(r["thread_id"]) if r.get("thread_id") else None, "box": box,
+        "org_id": str(r["org_id"]) if r.get("org_id") else None, "org_name": r.get("org_name"), "country": r.get("country"),
+        "from_address": r["from_address"], "subject": r.get("subject"), "occurred_at": r["occurred_at"],
+        "unmatched": r.get("match_method") == "unmatched", "seen": r.get("seen_at") is not None, "done": r.get("done_at") is not None,
+        "tags": fb_inbox.tags(r.get("intent"), r.get("signals"), bool(r.get("is_unsubscribe")), box=box),
+        "in_short": fb_inbox.in_short(r.get("intent"), r.get("signals"), bool(r.get("is_unsubscribe")), box=box),
+        "snippet": fb_inbox.snippet(words), "questions": fb_inbox.good_questions(r.get("extracted_questions")),
+        "task_id": str(r["task_id"]) if r.get("task_id") else None, "task_status": r.get("task_status"),
+        "careful": bool(r.get("injection")),
+    }
+    if box == "bounces":
+        item["bounce"] = fb_inbox.bounce_details(r.get("body_text"), [r.get("from_address")])
+    if full:
+        item["text"] = words if box != "bounces" else None
+    return item
+
+
+@router.get("/inbox/counts")
+def inbox_counts(emp=Depends(require_member)):
+    with _SchemaGuard(), get_db() as conn:
+        cur = conn.cursor()
+        cur.execute(_INBOX_COUNTS_SQL)
+        return dict(zip(("replies", "new", "auto", "bounces"), cur.fetchone()))
+
+
+_INBOX_COUNTS_SQL = """SELECT count(*) FILTER (WHERE NOT is_bounce AND NOT is_auto_reply),
+                              count(*) FILTER (WHERE NOT is_bounce AND NOT is_auto_reply AND seen_at IS NULL AND done_at IS NULL),
+                              count(*) FILTER (WHERE is_auto_reply AND NOT is_bounce),
+                              count(*) FILTER (WHERE is_bounce)
+                         FROM flightbridge.email_message WHERE direction = 'inbound'"""
+
+
+@router.get("/inbox/{message_id}")
+def inbox_detail(message_id: str, emp=Depends(require_member)):
+    """One message with the whole conversation (what we sent, what they replied), oldest first.
+    Opening it marks it as seen."""
+    with _SchemaGuard(), get_db() as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute("""SELECT m.id, m.thread_id, m.from_address, m.subject, m.body_text, m.occurred_at, m.match_method,
+                                  m.is_bounce, m.is_auto_reply, m.is_unsubscribe, m.seen_at, m.done_at,
+                                  k.intent, k.signals, k.injection, d.extracted_questions,
+                                  o.id AS org_id, o.name AS org_name, o.country,
+                                  (SELECT a.id FROM flightbridge.approval_task a WHERE a.draft_id = d.id ORDER BY a.created_at DESC LIMIT 1) AS task_id,
+                                  (SELECT a.status FROM flightbridge.approval_task a WHERE a.draft_id = d.id ORDER BY a.created_at DESC LIMIT 1) AS task_status
+                             FROM flightbridge.email_message m
+                        LEFT JOIN flightbridge.ai_classification k ON k.message_id = m.id
+                        LEFT JOIN LATERAL (SELECT * FROM flightbridge.ai_draft x WHERE x.inbound_message_id = m.id
+                                            ORDER BY x.created_at DESC LIMIT 1) d ON true
+                             JOIN flightbridge.email_thread t ON t.id = m.thread_id
+                        LEFT JOIN flightbridge.organisation o ON o.id = t.org_id
+                            WHERE m.id = %s AND m.direction = 'inbound'""", (message_id,))
+        except psycopg.errors.InvalidTextRepresentation:
+            raise HTTPException(status_code=404, detail="Message not found")
+        rows = _rows(cur)
+        if not rows:
+            raise HTTPException(status_code=404, detail="Message not found")
+        r = rows[0]
+        item = _inbox_item(r, full=True)
+        cur.execute("""SELECT id, direction, from_address, subject, body_text, occurred_at
+                         FROM flightbridge.email_message WHERE thread_id = %s AND occurred_at <= %s
+                        ORDER BY occurred_at""", (r["thread_id"], r["occurred_at"]))
+        convo = []
+        for x in _rows(cur):
+            if str(x["id"]) == item["id"]:
+                continue
+            body = x["body_text"] or ""
+            convo.append({"id": str(x["id"]), "direction": x["direction"], "from_address": x["from_address"],
+                          "subject": x["subject"], "occurred_at": x["occurred_at"],
+                          "text": body[:6000] if x["direction"] == "outbound" else fb_inbox.own_words(body)})
+        item["earlier"] = convo[-4:]
+        if r.get("seen_at") is None:
+            cur.execute("UPDATE flightbridge.email_message SET seen_at = now(), seen_by = %s WHERE id = %s AND seen_at IS NULL",
+                        (emp["id"], message_id))
+            item["seen"] = True
+        return item
+
+
+class DoneFlag(BaseModel):
+    done: bool = True
+
+
+@router.post("/inbox/{message_id}/done")
+def inbox_done(message_id: str, f: DoneFlag, emp=Depends(require_member)):
+    with _SchemaGuard(), get_db() as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute("""UPDATE flightbridge.email_message
+                              SET done_at = CASE WHEN %s THEN now() ELSE NULL END, done_by = CASE WHEN %s THEN %s::uuid ELSE NULL END,
+                                  seen_at = coalesce(seen_at, now()), seen_by = coalesce(seen_by, %s::uuid)
+                            WHERE id = %s AND direction = 'inbound' RETURNING id""",
+                        (f.done, f.done, emp["id"], emp["id"], message_id))
+        except psycopg.errors.InvalidTextRepresentation:
+            raise HTTPException(status_code=404, detail="Message not found")
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Message not found")
+        _audit(cur, emp["id"], "inbox_done" if f.done else "inbox_reopen", "email_message", message_id, {})
+        return {"ok": True, "done": f.done}
 
 
 # ---------------------------------------------------------------- settings

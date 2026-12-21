@@ -3,6 +3,7 @@ import { apiFetch } from '../api';
 import { showToast } from '../utils/toast';
 import FlightBridgeSchools from './FlightBridgeSchools';
 import FlightBridgeDetector from './FlightBridgeDetector';
+import FlightBridgeInbox from './FlightBridgeInbox';
 import Icon from './icons';
 import SectionNav from './SectionNav';
 import { countryName } from '../utils/country';
@@ -23,6 +24,8 @@ const OUT_GROUP = { attention: ['blocked', 'needs_review'], test: ['dry_run_rend
 const OUT_FILTERS = [['all', 'All'], ['attention', 'Need a look'], ['sent', 'Sent'], ['waiting', 'In progress'], ['test', 'Test'], ['stopped', 'Stopped']];
 
 const RISK_STYLE = { RED: 'bg-red-100 text-red-800', AMBER: 'bg-yellow-100 text-yellow-800', GREEN: 'bg-green-100 text-green-800' };
+// Plain words for the AI's risk level (shown instead of RED / AMBER / GREEN).
+const RISK_WORDS = { RED: 'Needs extra care', AMBER: 'Check before sending', GREEN: 'Routine' };
 const OUT_STYLE = {
   dry_run_rendered: 'bg-blue-100 text-blue-800', blocked: 'bg-red-100 text-red-800', needs_review: 'bg-yellow-100 text-yellow-800',
   sent: 'bg-green-100 text-green-800', send_unknown: 'bg-orange-100 text-orange-800', failed: 'bg-red-100 text-red-800',
@@ -101,7 +104,7 @@ function ApprovalDetail({ id, onDone, onBack }) {
             <div className="text-sm text-glass-secondary">{t.organisation?.country} · {t.organisation?.website_domain || 'no website'} · {t.contact?.email} {t.contact?.is_role_address ? '(role address)' : '(named person)'}</div>
             <div className="text-xs text-glass-muted mt-1">Contact source: <a className="underline" href={t.contact?.source_url} target="_blank" rel="noopener noreferrer">{t.contact?.source_url}</a></div>
           </div>
-          <Badge text={t.risk} style={RISK_STYLE[t.risk]} />
+          <Badge text={RISK_WORDS[t.risk] || t.risk} style={RISK_STYLE[t.risk]} />
         </div>
         <div className="text-sm mt-3"><b>Why this needs you:</b> {t.escalation_reason}</div>
         {t.summary && <div className="text-sm mt-1"><b>Summary:</b> {t.summary}</div>}
@@ -455,46 +458,15 @@ function Templates() {
   );
 }
 
-function Inbox() {
-  const [rows, setRows] = useState([]);
-  const route = useRoute();
-  const risk = route.params.risk || '';
-  const setRisk = (v) => setParams({ risk: v || undefined });
-  const [unmatched, setUnmatched] = useState(false);
-  const load = useCallback(async () => {
-    try { setRows(await call(`/inbox?${risk ? `risk=${risk}&` : ''}${unmatched ? 'unmatched=true' : ''}`)); } catch (e) { showToast(e.message, 'error'); }
-  }, [risk, unmatched]);
-  useEffect(() => { load(); }, [load]);
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-2 items-center">
-        <AppleSelect id="fb-inbox-risk" className="glass-input px-2 py-1 text-sm" value={risk} onChange={(e) => setRisk(e.target.value)}>
-          <option value="">All risk levels</option><option value="RED">RED</option><option value="AMBER">AMBER</option><option value="GREEN">GREEN</option>
-        </AppleSelect>
-        <label className="text-sm flex items-center gap-1"><input id="fb-inbox-unmatched" type="checkbox" checked={unmatched} onChange={(e) => setUnmatched(e.target.checked)} /> Unmatched senders only</label>
-      </div>
-      {rows.map((m) => (
-        <div key={m.id} className="glass-card p-3">
-          <div className="flex justify-between gap-2 flex-wrap">
-            <div className="font-semibold">{m.org_name ? <GoLink to={['partnerships', 'pipeline', { q: m.org_name }]} title="Open in the Pipeline">{m.org_name}</GoLink> : 'Unknown sender'} · <span className="text-sm font-normal">{m.from_address}</span></div>
-            <div className="flex gap-1">{m.risk && <Badge text={m.risk} style={RISK_STYLE[m.risk]} />}{m.is_unsubscribe && <Badge text="unsubscribed" />}{m.is_bounce && <Badge text="bounce" />}{m.is_auto_reply && <Badge text="auto-reply" />}{m.injection && <Badge text="injection attempt" style="bg-red-100 text-red-800" />}</div>
-          </div>
-          <div className="text-sm">{m.subject}</div>
-          <div className="text-xs text-glass-muted">{new Date(m.occurred_at).toLocaleString()} · {m.intent || 'not classified'} · matched by {m.match_method}</div>
-          <div className="text-sm whitespace-pre-wrap mt-1 text-glass-secondary">{m.preview}</div>
-        </div>
-      ))}
-      {rows.length === 0 && <div className="text-center text-glass-muted py-10">No inbound email yet.</div>}
-    </div>
-  );
-}
-
 function Metrics() {
   const [m, setM] = useState(null);
   const [days, setDays] = useState('');
   useEffect(() => {
     (async () => {
-      try { setM(await call('/metrics')); const st = await call('/settings'); setDays((st.followup_schedule_days || []).join(', ')); }
+      try {
+        const [mm, ib] = await Promise.all([call('/metrics'), call('/inbox/counts').catch(() => null)]);
+        setM({ ...mm, inbox: ib }); const st = await call('/settings'); setDays((st.followup_schedule_days || []).join(', '));
+      }
       catch (e) { showToast(e.message, 'error'); }
     })();
   }, []);
@@ -512,11 +484,11 @@ function Metrics() {
         {tile('Schools contacted', m.schools_contacted, 'first email actually sent', ['partnerships', 'outbound', { show: 'sent' }])}
         {tile('Schools replied', m.schools_replied, 'excludes auto-replies and bounces', ['partnerships', 'pipeline', { stage: 'replied' }])}
         {tile('Response rate', m.response_rate == null ? '—' : `${Math.round(m.response_rate * 100)}%`, 'replied ÷ contacted', ['partnerships', 'pipeline', { stage: 'replied' }])}
-        {tile('Bounces', m.bounces, null, ['partnerships', 'inbox'])}
+        {tile('Not delivered', m.bounces, 'emails that bounced', ['partnerships', 'inbox', { box: 'bounces' }])}
         {tile('Waiting for you', m.approvals_open, null, ['partnerships', 'queue'])}
         {tile('Approved', m.approvals_approved, `${m.approvals_edited} edited by a person`, ['partnerships', 'queue', { status: 'approved' }])}
         {tile('Rejected drafts', m.approvals_rejected, null, ['partnerships', 'queue', { status: 'rejected' }])}
-        {tile('Replies by risk', `${m.inbound_by_risk.GREEN || 0} / ${m.inbound_by_risk.AMBER || 0} / ${m.inbound_by_risk.RED || 0}`, 'green / amber / red', ['partnerships', 'inbox'])}
+        {tile('Replies to read', m.inbox ? m.inbox.new : '—', m.inbox ? `of ${m.inbox.replies} replies from schools` : null, ['partnerships', 'inbox'])}
       </div>
       <div className="text-xs text-glass-muted">Email opens are not tracked: a tracking pixel cannot prove an email was read.</div>
       <div className="glass-card p-4 space-y-2">
@@ -870,6 +842,10 @@ export default function FlightBridge() {
   const [supp, setSupp] = useState({ scope: 'contact', value: '', reason: 'manual' });
   const [ap, setAp] = useState(null);
   useEffect(() => livePoll(() => call('/send-autopilot').then(setAp).catch(() => {}), 30000), []);
+  // Inbox badge: replies from schools not opened yet (refreshes every minute while the tab is in use).
+  const [inboxCounts, setInboxCounts] = useState(null);
+  const loadInboxCounts = useCallback(() => call('/inbox/counts').then(setInboxCounts).catch(() => {}), []);
+  useEffect(() => { loadInboxCounts(); return livePoll(loadInboxCounts, 60000); }, [loadInboxCounts]);
 
   const load = useCallback(async () => {
     try {
@@ -925,7 +901,7 @@ export default function FlightBridge() {
       { id: 'autopilot', label: 'Email Auto-Pilot', hint: 'Sends to Eligible schools by itself, safely', icon: 'rocket' },
       { id: 'pipeline', label: 'Pipeline', hint: 'Every school emailed: sent, replied, partner', icon: 'funnel' },
       { id: 'queue', label: 'Approval queue', hint: 'Emails waiting for your OK', icon: 'check', count: openApprovals },
-      { id: 'inbox', label: 'Inbox', hint: 'Replies from schools', icon: 'inbox' },
+      { id: 'inbox', label: 'Inbox', hint: 'Replies from schools', icon: 'inbox', count: inboxCounts?.new || 0 },
       isAdmin && { id: 'templates', label: 'Email templates', hint: 'Wording of each email', icon: 'mail' },
       { id: 'outbound', label: 'Outbound & checks', hint: 'Every email and its safety checks', icon: 'outbox', count: needLook },
     ].filter(Boolean) },
@@ -981,7 +957,7 @@ export default function FlightBridge() {
       {view === 'automation' && <Automation isAdmin={isAdmin} />}
       {view === 'team' && isAdmin && <Team meId={me?.id} />}
       {view === 'templates' && isAdmin && <Templates />}
-      {view === 'inbox' && <Inbox />}
+      {view === 'inbox' && <FlightBridgeInbox counts={inboxCounts} onCountsChange={loadInboxCounts} />}
       {view === 'autopilot' && <AutoPilot isAdmin={isAdmin} />}
       {view === 'pipeline' && <Pipeline />}
       {view === 'metrics' && <Metrics />}
@@ -995,7 +971,7 @@ export default function FlightBridge() {
           </AppleSelect>
           {tasks.map((t) => (
             <button key={t.id} onClick={() => setSelected(t.id)} className="glass-card p-3 w-full text-left hover:shadow-md">
-              <div className="flex justify-between"><div className="font-semibold text-glass-primary">{t.org_name} <span className="text-xs text-glass-muted">({t.country})</span></div><Badge text={t.risk} style={RISK_STYLE[t.risk]} /></div>
+              <div className="flex justify-between"><div className="font-semibold text-glass-primary">{t.org_name} <span className="text-xs text-glass-muted">({t.country})</span></div><Badge text={RISK_WORDS[t.risk] || t.risk} style={RISK_STYLE[t.risk]} /></div>
               <div className="text-sm text-glass-secondary">{t.subject}</div>
               <div className="text-xs text-glass-muted">{t.kind} · {t.email} · {new Date(t.created_at).toLocaleString()} · {t.escalation_reason}</div>
             </button>

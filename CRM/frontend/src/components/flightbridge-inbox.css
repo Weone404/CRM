@@ -1,0 +1,57 @@
+/* FlightBridge Inbox: plain boxes, preview rows and a reading pop-up (FlightBridgeInbox.jsx). */
+.fbi-boxes { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 999px; background: rgba(118,118,128,0.12); width: fit-content; max-width: 100%; }
+.fbi-box { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 14px; border-radius: 999px; font-size: 14px; font-weight: 500; color: #3c3c43; background: transparent; border: 0; cursor: pointer; transition: background-color .2s, color .2s, box-shadow .2s; }
+.fbi-box:hover { color: #000; }
+.fbi-box.on { background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
+.fbi-box:focus-visible { outline: 2px solid #007AFF; outline-offset: 2px; }
+.fbi-count { background: #007AFF; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+.fbi-num { color: #8e8e93; font-size: 13px; font-weight: 500; }
+.fbi-list { list-style: none; margin: 0; padding: 0; border-radius: 18px; overflow: hidden; background: #fff; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.08); }
+.fbi-list > li + li { border-top: 0.5px solid rgba(60,60,67,0.15); }
+.fbi-row { display: flex; gap: 12px; width: 100%; text-align: left; padding: 14px 16px; background: transparent; border: 0; cursor: pointer; transition: background-color .15s; }
+.fbi-row:hover { background: rgba(0,122,255,0.05); }
+.fbi-row:focus-visible { outline: 2px solid #007AFF; outline-offset: -2px; }
+.fbi-dot { width: 9px; height: 9px; margin-top: 7px; border-radius: 50%; flex-shrink: 0; background: transparent; }
+.fbi-new .fbi-dot { background: #007AFF; }
+.fbi-new .fbi-name { font-weight: 700; }
+.fbi-done { opacity: .7; }
+.fbi-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.fbi-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.fbi-name { font-size: 15px; font-weight: 600; color: #1c1c1e; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fbi-place { font-weight: 400; color: #8e8e93; }
+.fbi-when { font-size: 12.5px; color: #8e8e93; flex-shrink: 0; }
+.fbi-snip { font-size: 14px; color: #3c3c43; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.fbi-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.fbi-tag { font-size: 12px; font-weight: 500; border-radius: 7px; padding: 2px 8px; }
+.fbi-tag-blue { background: rgba(0,122,255,0.10); color: #0057b8; }
+.fbi-tag-green { background: rgba(52,199,89,0.14); color: #1e7d36; }
+.fbi-tag-amber { background: rgba(255,149,0,0.16); color: #9a5300; }
+.fbi-tag-gray { background: rgba(118,118,128,0.14); color: #48484a; }
+.fbi-sheet { max-width: 680px !important; }
+.fbi-sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 20px 10px; }
+.fbi-sheet-title { margin: 0; font-size: 19px; font-weight: 700; color: #1c1c1e; overflow-wrap: anywhere; }
+.fbi-sheet-sub { font-size: 13px; color: #8e8e93; overflow-wrap: anywhere; }
+.fbi-x { width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(118,118,128,0.14); font-size: 20px; line-height: 1; color: #3c3c43; cursor: pointer; flex-shrink: 0; }
+.fbi-sheet-body { padding: 4px 20px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.fbi-short { background: rgba(0,122,255,0.08); color: #003f87; border-radius: 14px; padding: 12px 14px; font-size: 14.5px; line-height: 1.5; }
+.fbi-qs { background: #fff; border-radius: 14px; padding: 10px 14px; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.08); font-size: 14px; }
+.fbi-qs-h { font-size: 12px; font-weight: 600; color: #8e8e93; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+.fbi-qs ul { margin: 0; padding-left: 18px; }
+.fbi-warn { background: rgba(255,59,48,0.10); color: #a1180f; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; }
+.fbi-help { font-size: 13.5px; color: #3c3c43; margin: 0; }
+.fbi-msg { border-radius: 16px; padding: 10px 14px; background: #fff; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.1); }
+.fbi-mine { background: rgba(118,118,128,0.08); box-shadow: none; }
+.fbi-msg-head { font-size: 12px; font-weight: 600; color: #8e8e93; margin-bottom: 4px; }
+.fbi-subj { font-size: 13.5px; font-weight: 600; color: #1c1c1e; margin-bottom: 4px; overflow-wrap: anywhere; }
+.fbi-pre { font-size: 14px; color: #1c1c1e; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fbi-more { margin-top: 6px; border: 0; background: none; color: #007AFF; font-size: 13.5px; font-weight: 500; padding: 0; cursor: pointer; }
+.fbi-sheet-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 0.5px solid rgba(60,60,67,0.15); }
+.fbi-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer; border: 0; background: rgba(118,118,128,0.14); color: #007AFF; transition: background-color .15s, transform .15s; }
+.fbi-btn:hover { background: rgba(118,118,128,0.22); }
+.fbi-btn:active { transform: scale(0.97); }
+.fbi-btn:disabled { opacity: .5; cursor: default; }
+.fbi-btn:focus-visible { outline: 2px solid #007AFF; outline-offset: 2px; }
+.fbi-btn-primary { background: #007AFF; color: #fff; }
+.fbi-btn-primary:hover { background: #0066d6; }
+.fbi-earlier-h { font-size: 12px; font-weight: 600; color: #8e8e93; text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { .fbi-box, .fbi-row, .fbi-btn { transition: none; } }
