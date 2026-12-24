@@ -60,7 +60,7 @@ function Row({ m, onOpen }) {
           </span>
           {m.snippet ? <span className="fbi-snip">“{m.snippet}”</span> : null}
           <span className="fbi-tags">
-            {m.tags.map((t) => <Tag key={t} tone={t === 'Interested' ? 'green' : t === 'Not interested' || t === 'Asked to stop emails' ? 'gray' : 'blue'}>{t}</Tag>)}
+            {(Array.isArray(m.tags) ? m.tags : []).map((t) => <Tag key={t} tone={t === 'Interested' ? 'green' : t === 'Not interested' || t === 'Asked to stop emails' ? 'gray' : 'blue'}>{t}</Tag>)}
             {waiting ? <Tag tone="amber">Reply waiting for your OK</Tag> : null}
             {m.done ? <Tag tone="gray">Done</Tag> : null}
             {m.unmatched ? <Tag tone="gray">Not linked to a school</Tag> : null}
@@ -203,7 +203,7 @@ export default function FlightBridgeInbox({ counts, onCountsChange }) {
   const openId = route.params.msg || null;
   const [rows, setRows] = useState(null);
   const load = useCallback(async () => {
-    try { setRows(await call(`/inbox?box=${box}`)); } catch (e) { showToast(e.message, 'error'); setRows([]); }
+    try { const got = await call(`/inbox?box=${box}`); setRows(Array.isArray(got) ? got : []); } catch (e) { showToast(e.message, 'error'); setRows([]); }
   }, [box]);
   useEffect(() => { setRows(null); load(); return livePoll(load, 60000); }, [load]);
   const changed = () => { load(); onCountsChange?.(); };

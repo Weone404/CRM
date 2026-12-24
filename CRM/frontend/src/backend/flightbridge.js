@@ -3,7 +3,8 @@
 // name (Google finds it) and the Hostinger webhook go through the crm-flightbridge Edge Function.
 // Nothing here sends email: approvals are recorded and the FlightBridge engine's gates decide what may be sent.
 import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './supabaseClient';
-import { json, detail, rpc } from './http';
+import { json, detail, rpc, call } from './http';
+import { BOXES, inboxItem, inboxDetail } from './flightbridgeInbox';
 
 const FB = '^/api/flightbridge';
 const ID = '([^/]+)';
@@ -52,6 +53,20 @@ const schools = (query) => rpc('api_fb_schools', { p_filters: schoolFilters(quer
 // True counts per eligibility section for the same filters (the list itself is capped at 1,000 rows).
 const schoolCounts = (query) => rpc('api_fb_school_counts', { p_filters: schoolFilters(query) });
 
+// Call a database function and reshape its answer in the browser.
+async function shaped(fn, args, shape) {
+  const res = await call(fn, args);
+  return res.error || json(200, shape(res.data));
+}
+function inboxList(query) {
+  const lim = intParam(query, 'limit', 100);
+  if (lim.error) return lim.error;
+  const box = BOXES.includes(query?.get('box')) ? query.get('box') : 'replies';
+  return shaped('api_fb_inbox_box', {
+    p_box: box, p_risk: query?.get('risk') || null, p_unmatched: truthy(query?.get('unmatched')), p_limit: lim.value,
+  }, (rows) => (Array.isArray(rows) ? rows : []).map((row) => inboxItem(row)));
+}
+
 const hasCoords = (b) => typeof b?.lat === 'number' && typeof b?.lng === 'number';
 
 export const FLIGHTBRIDGE_ROUTES = [
@@ -77,8 +92,12 @@ export const FLIGHTBRIDGE_ROUTES = [
   ['POST', r(`/templates/${ID}/approve`), ({ params }) => rpc('api_fb_template_approve', { p_id: dec(params[0]) })],
   ['DELETE', r(`/templates/${ID}`), ({ params }) => rpc('api_fb_template_delete', { p_id: dec(params[0]) })],
 
-  ['GET', r('/inbox'), ({ query }) => withLimit(query, 'api_fb_inbox', 'p_limit', 100,
-    { p_risk: query?.get('risk') || null, p_unmatched: truthy(query?.get('unmatched')) })],
+  // Inbox in plain words (migration 192): Replies / Automatic replies / Not delivered, a pop-up per message.
+  ['GET', r('/inbox'), ({ query }) => inboxList(query)],
+  ['GET', r('/inbox/counts'), () => rpc('api_fb_inbox_counts')],
+  ['GET', r(`/inbox/${ID}`), ({ params }) => shaped('api_fb_inbox_message', { p_id: dec(params[0]) }, inboxDetail)],
+  ['POST', r(`/inbox/${ID}/done`), ({ params, body }) =>
+    rpc('api_fb_inbox_done', { p_id: dec(params[0]), p_done: body?.done !== false })],
   ['GET', r('/settings'), () => rpc('api_fb_settings')],
   ['POST', r('/settings/followups'), ({ body }) => rpc('api_fb_followups_set', { p_data: body || {} })],
   ['GET', r('/metrics'), () => rpc('api_fb_metrics')],
