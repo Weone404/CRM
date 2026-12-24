@@ -84,9 +84,11 @@ RETURNS json LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE eid uuid := crm_private.fb_member(); mid uuid; d boolean := coalesce(p_done, true);
 BEGIN
   BEGIN mid := p_id::uuid; EXCEPTION WHEN others THEN RAISE EXCEPTION 'Message not found' USING ERRCODE = 'PT404'; END;
+  -- Done: mark done (and read). Move back to new: not done and unread again, so the Inbox badge counts it.
   UPDATE flightbridge.email_message
      SET done_at = CASE WHEN d THEN now() END, done_by = CASE WHEN d THEN eid END,
-         seen_at = coalesce(seen_at, now()), seen_by = coalesce(seen_by, eid)
+         seen_at = CASE WHEN d THEN coalesce(seen_at, now()) END,
+         seen_by = CASE WHEN d THEN coalesce(seen_by, eid) END
    WHERE id = mid AND direction = 'inbound';
   IF NOT FOUND THEN RAISE EXCEPTION 'Message not found' USING ERRCODE = 'PT404'; END IF;
   PERFORM crm_private.fb_audit(eid, CASE WHEN d THEN 'inbox_done' ELSE 'inbox_reopen' END, 'email_message', mid::text, '{}'::jsonb);
